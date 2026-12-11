@@ -1,1 +1,229 @@
-# Diffly-Build-Bootstrapper
+# Diffly Interactive Build Bootstrapper
+
+## Overview
+
+This repository provides `bootstrap_and_build_interactive.ps1`, a standalone, interactive PowerShell script designed to automate the entire [Diffly](https://github.com/svenbuild/diffly) build process for 64-bit Windows, from obtaining the source code, preparing the build environment and installing missing dependencies to compiling the application and generating portable executables and NSIS installers.
+
+You can download and run the script on its own: it automatically clones the official Diffly `main` branch if no local source checkout is available beside it. Alternatively, place it in an existing Diffly repository root or specify `-RepoDir` to build that particular checkout.
+
+It complements the official build commands defined in [`package.json`](https://github.com/svenbuild/diffly/blob/main/package.json) and follows the Windows build and packaging configuration used by the upstream [CI](https://github.com/svenbuild/diffly/blob/main/.github/workflows/ci.yml) and [release](https://github.com/svenbuild/diffly/blob/main/.github/workflows/release.yml) workflows.
+
+## Motivation
+
+I wanted to build Diffly from the latest commits without having to wait for another official release or remember the environment setup and packaging commands every time.
+
+Rather than manually setting up Node.js, resolving dependencies and running the individual build commands, I developed this script to automate the entire process and keep previous builds separate from the source checkout.
+
+My goal is a convenient and repeatable build experience: select the desired distribution, let the script handle the necessary setup and compilation, and obtain the resulting executables without manually installing the build tools.
+
+See also my [OpenHashTab-Build-Bootstrapper](https://github.com/ElektroStudios/OpenHashTab-Build-Bootstrapper) and [SMPlayer-Build-Bootstrapper](https://github.com/ElektroStudios/SMPlayer-Build-Bootstrapper) projects for a similar approach to Windows build automation.
+
+## Screenshots
+
+<p align="center">
+  <img src="./screenshots/01.png" width="48%" alt="01" />
+  <img src="./screenshots/02.png" width="48%" alt="02" />
+</p>
+
+<p align="center">
+  <img src="./screenshots/03.png" width="48%" alt="03" />
+  <img src="./screenshots/04.png" width="48%" alt="04" />
+</p>
+
+## Features
+
+### Automatic source acquisition
+
+- **Standalone mode:** Clones the official `https://github.com/svenbuild/diffly.git` repository at the `main` branch into a `diffly` subdirectory alongside the script, preserving Git history, tags and submodules.
+- **Existing checkout mode:** Builds the source beside the script or the checkout specified with `-RepoDir`, without automatically updating or changing its branch.
+- **Explicit source updates:** Reuses the standalone checkout by default. `-UpdateSource` fetches and fast-forwards a clean official clone without resetting, discarding changes or switching branches.
+
+### Interactive build configuration
+
+| Target | Output |
+| --- | --- |
+| Portable | Portable executable, using the upstream uncompressed packaging configuration. |
+| Installer | NSIS installer. |
+| Both | Portable executable and NSIS installer. |
+| PortableDebug | Portable executable with the upstream debug build mode (unminified renderer). |
+| Unpacked | Unpacked Electron application directory. |
+
+- Displays the configuration and requests Y/N confirmation before provisioning tools or obtaining source code.
+- Supports explicit `-Target`, `-AssumeYes` and `-NoPause` for automation.
+- Always runs the upstream type checks; optionally runs unit tests with `-RunTests`.
+
+### Automatic dependency detection and installation
+
+| Dependency | Resolution |
+| --- | --- |
+| Git | Reuses a working installation or installs `Git.Git` using WinGet when standalone source acquisition requires it. |
+| WinGet | Used only for missing Git; attempts App Installer registration and the official Microsoft.WinGet.Client module if needed. |
+| Node.js | Reads the literal Node.js version selector from upstream CI and release workflows. Reuses compatible x64 installations or cached distributions; otherwise retrieves a versioned Windows x64 ZIP from nodejs.org and verifies its published SHA-256 before extraction. |
+| npm | Uses the npm bundled with the selected Node.js distribution. Checks Node.js and npm engine constraints in the source manifest and platform-applicable lockfile entries using npm's bundled semver implementation. |
+| Electron, Electron Vite, Electron Builder and other npm packages | Installed with `npm ci` using the exact upstream lockfile and cached downloads. If the Electron executable is missing after npm installation, runs the locked Electron package's installer. |
+| NSIS and packaging helpers | Resolved by Electron Builder; cached downloads are reused. |
+
+The current upstream selects Node.js 22.x, with a minimum of 22.12.0 imposed by several locked dependencies. These values are not hardcoded in the bootstrapper. Unsupported or conflicting workflow selectors and incompatible engines fail explicitly. The automatic Node download starts with the newest official release matching the numeric workflow selector and validates its actual executable and all applicable engines. If the newest release is incompatible, its verified bundled semver implementation selects an alternative official release using the declared Node.js and npm engines; the selected executable is validated again. An explicit compatible installation can also be selected with `-NodeDir`. The script does not install Visual Studio, Python, CMake or a native compiler toolchain for the current upstream configuration.
+
+### Automated compilation and application deployment
+
+- Uses the upstream `check`, `test` and `build` npm scripts, as applicable. The debug path uses the upstream Electron Vite debug mode.
+- Invokes the locked local Electron Builder CLI with the upstream Windows packaging configuration and `--publish never`.
+- Preserves the upstream packaging hooks and does not invoke its release-cleanup script.
+- Publishes a new timestamped output directory only after checking the expected executable files and recording their SHA-256 checksums in `build-info.txt`.
+- Keeps generated metadata, unpacked files and other Electron Builder output in the corresponding distribution directory.
+
+### Reliability and minimal side effects
+
+- Reuses the Node.js, npm, Electron and Electron Builder caches in `diffly-toolchain/` by default.
+- Reuses an existing `node_modules` installation when both npm manifests, Node.js/npm versions, platform and ABI match the recorded installation state and the locked package versions, recorded optional package presence and executable entry points are valid. Runs `npm ci` only for missing, unrecorded or invalid installations, changed requirements, or an explicit `-ForceReinstall`. The first run with dependencies installed by an older bootstrapper performs one clean installation to establish the state. The state file is stored inside `node_modules/`. Existing developer checkouts must not contain irreplaceable files inside generated directories.
+- Uses unique temporary directories and per-source/cache locks to avoid overlapping bootstrapper runs. Cleans its own staging directories on exit without deleting previous distributions.
+- Keeps selected PATH, npm and Electron environment changes in the running process and restores them on exit. Package installation may modify the user or system environment.
+- Checks native process exit codes and verifies that the npm manifests have not changed during the build.
+- Supports `-NoInstall` to prevent Git/Node.js provisioning and npm dependency installation. A compatible runtime, complete installed dependency tree and Electron executable must already exist. Electron Builder may still fetch packaging assets; this option is not a network sandbox or an offline guarantee.
+
+### Generated dependency metadata
+
+The following files inside the selected Diffly checkout are generated locally and should not be committed:
+
+| File | Generated by | Purpose | Effect of deletion |
+| --- | --- | --- | --- |
+| `node_modules/.diffly-bootstrapper-state.json` | `bootstrap_and_build_interactive.ps1` | Records manifest hashes, Node.js/npm identity and installed optional packages so validated dependencies can be reused. Includes a self-describing `_documentation` object. | Safe to delete, but the next normal build runs `npm ci` to re-establish the installation state. With `-NoInstall`, existing dependencies are validated without recreating the file. |
+| `node_modules/.package-lock.json` | npm | Hidden lockfile used to avoid repeatedly scanning installed dependency metadata. | Safe to delete; npm can rebuild its metadata when it next updates the dependency tree. Deletion alone does not remove packages or invalidate the bootstrapper state. |
+
+JSON does not support standard comments. The bootstrapper uses a valid JSON documentation object in its own state file and never inserts comments or custom metadata into npm's hidden lockfile. Do not confuse the latter with the upstream `package-lock.json` at the repository root, which is required for locked installation and must be preserved. See [npm's hidden lockfile documentation](https://docs.npmjs.com/cli/v11/configuring-npm/package-lock-json/#hidden-lockfiles).
+
+### Optional command-line parameters
+
+| Parameter | Description |
+| --- | --- |
+| `-RepoDir <path>` | Build an existing Diffly checkout. |
+| `-DistDir <path>` | Parent directory for timestamped output folders. Defaults to `diffly-build` beside the source. |
+| `-BaseDir <path>` | Reusable toolchain/cache directory. Defaults to `diffly-toolchain` beside the source. |
+| `-NodeDir <path>` | Select an existing compatible Node.js directory containing node.exe and bundled npm. |
+| `-Target <name>` | Portable, Installer, Both, PortableDebug or Unpacked. |
+| `-UpdateSource` | Fast-forward the clean official standalone checkout. |
+| `-NoInstall` | Disable Git, Node.js and npm dependency provisioning; does not guarantee offline packaging. |
+| `-ForceReinstall` | Force a clean npm installation. Cannot be combined with `-NoInstall`. |
+| `-RunTests` | Execute upstream npm test instead of the default type-check-only validation. |
+| `-AssumeYes` | Skip confirmation; requires `-Target`. |
+| `-NoPause` | Skip the final pause. |
+
+## Requirements
+
+- 64-bit Windows 10 or Windows 11 on x64, with Windows PowerShell 5.1. Upstream Node.js and Electron releases must support the host OS.
+- A writable source, cache and output location. Short local paths are recommended.
+- Internet access for the initial source checkout, missing dependencies and packaging assets. WinGet provisioning requires a supported Windows installation with functional AppX/MSIX deployment, applicable network access and permissions. Elevation may be necessary for the Git installer.
+- Sufficient free disk space for the source, npm dependency tree, reusable caches and build artifacts.
+
+Git and Node.js do not need to be manually installed beforehand on a supported environment. No separate installation of PowerShell 7 or NSIS is required by the current build configuration.
+
+## Usage
+
+### Option 1 — Run the standalone script (recommended)
+
+1. Download [`bootstrap_and_build_interactive.ps1`](bootstrap_and_build_interactive.ps1), or download this repository as a ZIP and extract it.
+2. Save it to a writable folder such as `C:\Diffly-Build-Bootstrapper`.
+3. Open a 64-bit Windows PowerShell console in that folder and run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\bootstrap_and_build_interactive.ps1"
+```
+
+Select the desired target, review the configuration and select Y to proceed. The script will obtain the official source and missing compilation dependencies, then compile and package Diffly.
+
+The resulting directory structure will be similar to:
+
+```text
+Diffly-Build-Bootstrapper/
+├── bootstrap_and_build_interactive.ps1
+├── diffly/
+│   ├── .git/
+│   ├── node_modules/
+│   ├── out/
+│   ├── package.json
+│   └── package-lock.json
+├── diffly-toolchain/
+│   ├── node-v<version>-win-x64/ (if downloaded)
+│   ├── npm-cache/
+│   ├── electron-cache/
+│   └── electron-builder-cache/
+└── diffly-build/
+    └── <version>-Both-yyyy-MM-dd_HH-mm-ss-fff/
+        ├── Diffly <version>.exe
+        ├── Diffly Setup <version>.exe
+        ├── build-info.txt
+        └── ...
+```
+
+### Build a newer revision later
+
+By default, the script reuses the existing standalone checkout. To obtain newer official commits, run:
+
+```powershell
+.\bootstrap_and_build_interactive.ps1 -UpdateSource
+```
+
+This update is fast-forward-only and requires a clean checkout on the official `main` branch. Divergent history and local changes are not discarded.
+
+### Option 2 — Build an existing Diffly checkout
+
+Place the script in the root of your existing Diffly checkout, or specify the source path explicitly:
+
+```powershell
+.\bootstrap_and_build_interactive.ps1 -RepoDir 'D:\Projects\diffly'
+```
+
+The existing source is built as-is, without cloning, fetching, pulling or switching branches. Existing dependencies are reused when validated; `node_modules` is recreated only when a clean installation is necessary or requested. Generated build files may be recreated by upstream tools.
+
+### Unattended build
+
+```powershell
+.\bootstrap_and_build_interactive.ps1 -Target Both -AssumeYes -NoPause
+```
+
+### Portable debug build with tests
+
+```powershell
+.\bootstrap_and_build_interactive.ps1 -Target PortableDebug -RunTests
+```
+
+### Reuse an existing installation without npm provisioning
+
+```powershell
+.\bootstrap_and_build_interactive.ps1 -Target Portable -NoInstall -AssumeYes -NoPause
+```
+
+### Force a clean dependency installation
+
+```powershell
+.\bootstrap_and_build_interactive.ps1 -ForceReinstall
+```
+
+The bootstrapper normally reuses a validated dependency installation. Use this option to repair damaged packages or deliberately reinstall the locked dependency tree.
+
+## AI Agent Support
+
+Project-specific instructions are provided in [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md). The synchronized skills under `.agents/skills/` and `.claude/skills/` document dependency resolution, source acquisition, Windows packaging, integrity and testing requirements. They are for repository maintenance and are not required to run the bootstrapper.
+
+## Testing & Known Limitations
+
+- **Architecture:** Targets x64 only; macOS, Linux, x86 and ARM64 packaging are outside the current scope.
+- **Upstream changes:** Only literal numeric Node.js workflow selectors and the current Electron packaging layout are supported. More complex workflow expressions or changes to native dependency requirements, entry points or artifact naming require review; the script fails instead of guessing.
+- **Node.js downloads:** SHA-256 is checked against the official HTTPS checksum manifest, not an independently verified signature. Existing local tools and caches are trusted and checked for compatibility, not fully rehashed on every run.
+- **Packaging:** The bootstrapper does not sign releases or publish them to GitHub. It preserves the upstream app configuration, including its updater; executing the resulting app may contact upstream services.
+- **Validation:** Dependency reuse checks the installation state, package versions, optional package presence and executable entry points, not the integrity of every installed file. Use `-ForceReinstall` to repair suspected corruption. Required executables, basic executable signatures and checksums are checked. These checks do not replace launching the app, testing the installer, verifying functionality or running the full end-to-end test suite.
+- **Network access:** Electron Builder can retrieve additional helper assets even with `-NoInstall`; missing or damaged caches may require normal online provisioning. Third-party fallback mirrors are not automatically enabled by the bootstrapper.
+- **Windows support:** Stripped-down Windows or Windows Server Core installations may not support WinGet or Electron. The first run may require network access, sufficient privileges or a working Git installation.
+
+Further testing and contributions are welcome.
+
+## Disclaimer
+
+This is an independent community tool created to provide an optional, convenient way to build Diffly locally. It is not officially affiliated with, endorsed by, or maintained by the Diffly project. Diffly and its third-party dependencies remain the property of their respective authors and are subject to their own licenses.
+
+The script is provided as-is. Review it and the source revision before running it: npm lifecycle scripts and upstream build hooks execute code on your system. Any redistribution of compiled Diffly binaries must comply with the applicable upstream and third-party license terms.
+
+## License
+
+This project is licensed under the **MIT License** (`MIT`). See the [LICENSE](LICENSE) file for details.

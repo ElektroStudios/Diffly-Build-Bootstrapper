@@ -1,0 +1,5 @@
+# Local source, generated binaries and reusable toolchain cache.
+/diffly/
+/diffly-build/
+/diffly-toolchain/
+/.diffly-clone-*/
