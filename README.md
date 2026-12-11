@@ -16,7 +16,7 @@ Rather than manually setting up Node.js, resolving dependencies and running the 
 
 My goal is a convenient and repeatable build experience: select the desired distribution, let the script handle the necessary setup and compilation, and obtain the resulting executables without manually installing the build tools.
 
-See also my [OpenHashTab-Build-Bootstrapper](https://github.com/ElektroStudios/OpenHashTab-Build-Bootstrapper) and [SMPlayer-Build-Bootstrapper](https://github.com/ElektroStudios/SMPlayer-Build-Bootstrapper) projects for a similar approach to Windows build automation.
+See also my other [Build Bootstrapper projects](https://github.com/ElektroStudios?tab=repositories&q=Bootstrapper) for a similar approach to Windows build automation.
 
 ## Screenshots
 
