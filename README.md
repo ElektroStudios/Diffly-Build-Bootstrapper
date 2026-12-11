@@ -104,7 +104,7 @@ Do not confuse npm's hidden lockfile with the upstream `package-lock.json` at th
 
 ### Optional command-line parameters
 
-| Parameter | Description |
+| Parameter&emsp;&emsp;&emsp;&emsp;&emsp;&emsp; | Description |
 | --- | --- |
 | `-RepoDir <path>` | Build an existing Diffly checkout. |
 | `-DistDir <path>` | Parent directory for timestamped output folders. Defaults to `diffly-build` beside the source. |
