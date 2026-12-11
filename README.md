@@ -215,7 +215,18 @@ The bootstrapper normally reuses a validated dependency installation. Use this o
 
 ## AI Agent Support
 
-Project-specific instructions are provided in [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md). The synchronized skills under `.agents/skills/` and `.claude/skills/` document dependency resolution, source acquisition, Windows packaging, integrity and testing requirements. They are for repository maintenance and are not required to run the bootstrapper.
+This repository includes project-specific instructions and skills for AI-assisted development, code review, maintenance, documentation and testing.
+
+- [`AGENTS.md`](AGENTS.md): shared engineering instructions and mandatory project skill for Codex and compatible agents.
+- [`CLAUDE.md`](CLAUDE.md): Claude Code entry point for the same shared instructions.
+- [`.agents/skills/diffly-build-bootstrapper/`](.agents/skills/diffly-build-bootstrapper/): project skill and technical references for Codex and compatible agents.
+- [`.claude/skills/diffly-build-bootstrapper/`](.claude/skills/diffly-build-bootstrapper/): synchronized equivalent skill for Claude Code.
+
+The guidance covers Windows PowerShell compatibility, source acquisition, dynamic Node.js and npm version resolution, semantic version and engine compatibility, locked npm dependency restoration, dependency installation state validation and reuse, Electron and Electron Vite compilation, Electron Builder and NSIS packaging, cache and download integrity, build and deployment, regression verification, and release preparation.
+
+Future toolchain design requirements are distinguished from implemented features. Both skill copies must be kept synchronized.
+
+These files are for contributors and AI agents only. They are not required to run the standalone build script and do not introduce additional runtime dependencies.
 
 ## Testing & Known Limitations
 
