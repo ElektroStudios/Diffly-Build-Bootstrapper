@@ -1,3 +1,5 @@
+![Diffly — Modern code diff & comparison viewer](./images/banner.png)
+
 # Diffly Interactive Build Bootstrapper
 
 ## Overview
@@ -236,3 +238,5 @@ The script is provided as-is. Review it and the source revision before running i
 ## License
 
 This project is licensed under the **MIT License** (`MIT`). See the [LICENSE](LICENSE) file for details.
+
+The Diffly banner (`images/banner.png`) was generated using generative AI with the [official Diffly application icon](https://github.com/svenbuild/diffly/blob/main/build/icons/app-icon-128x128.ico) as a visual reference. The upstream [Diffly project](https://github.com/svenbuild/diffly) is licensed under the [GNU General Public License v3.0](https://github.com/svenbuild/diffly/blob/main/LICENSE). This repository's MIT license does not supersede any applicable third-party artwork, copyright, trademark or licensing rights.
