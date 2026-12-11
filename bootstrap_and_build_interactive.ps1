@@ -1,9 +1,13 @@
 ﻿<#PSScriptInfo
 .VERSION 1.0
 #>
+
 # Copyright 2026 ElektroStudios
+
 # SPDX-License-Identifier: MIT
+
 #Requires -Version 5.1
+
 <#
 .SYNOPSIS
     Acquires, builds and packages Diffly for x64 Windows.
