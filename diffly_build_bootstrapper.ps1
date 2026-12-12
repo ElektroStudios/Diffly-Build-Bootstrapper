@@ -579,17 +579,26 @@ function Resolve-BuildOutput([string] $SourceRoot, [string] $Parent, [bool] $Sta
     if ($Standalone) { return [pscustomobject]@{ InCheckout=$false; Path=(Join-Path $Parent 'diffly-build') } }
     $manifest = Get-Content -LiteralPath (Join-Path $SourceRoot 'package.json') -Raw | ConvertFrom-Json
     if ($manifest.build.directories.output -cne 'release') { throw 'Unrecognized Electron Builder output. Review package.json or supply -DistDir.' }
-    return [pscustomobject]@{ InCheckout=$true; Path=(Join-Path $SourceRoot 'release') }
+    return [pscustomobject]@{ InCheckout=$true; History=(Join-Path $Parent 'diffly-build'); Path=(Join-Path $SourceRoot 'release') }
 }
 
 # Only move validated, staged artifacts. Never clean the checkout's output
 # directory. Preserve colliding names and roll the batch back on failure.
 function Publish-CheckoutFiles([string] $Stage, [string] $Directory) {
-    $id = '.previous-' + [guid]::NewGuid().ToString('N')
+    # Staging and history share the external build root, outside the source.
+    $parent = Split-Path -Parent $Stage
+    Assert-SafeDirectory $parent
+    $history = Join-Path $parent ('checkout-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+    $manifest = Join-Path $Stage 'build-info.txt'
+    $report = Join-Path $history 'build-info.txt'
+    $previous = Join-Path $history 'previous'
+    $info = Get-Item -LiteralPath $manifest -Force -ErrorAction Stop
+    if ($info.PSIsContainer -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid build manifest.' }
+    New-Item -ItemType Directory -Path $history -ErrorAction Stop | Out-Null
     $moves = [Collections.Generic.Stack[object]]::new()
-    $backups = @{}
     try {
         foreach ($item in @(Get-ChildItem -LiteralPath $Stage -Force)) {
+            if ($item.Name -eq 'build-info.txt') { continue }
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link: $($item.FullName)" }
             $folder = $Directory
             Assert-SafeDirectory $folder
@@ -600,17 +609,15 @@ function Publish-CheckoutFiles([string] $Stage, [string] $Directory) {
                 if ($prior.PSIsContainer -ne $item.PSIsContainer -or ($prior.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                     throw "Incompatible output path: $dest"
                 }
-                if (-not $backups.ContainsKey($folder)) {
-                    $backups[$folder] = Join-Path $folder $id
-                    New-Item -ItemType Directory -Path $backups[$folder] -ErrorAction Stop | Out-Null
-                }
-                $saved = Join-Path $backups[$folder] $item.Name
+                [void][IO.Directory]::CreateDirectory($previous)
+                $saved = Join-Path $previous $item.Name
                 if ($item.PSIsContainer) { [IO.Directory]::Move($dest,$saved) } else { [IO.File]::Move($dest,$saved) }
                 $moves.Push(@{ From=$saved; To=$dest; Folder=$item.PSIsContainer })
             }
             if ($item.PSIsContainer) { [IO.Directory]::Move($item.FullName,$dest) } else { [IO.File]::Move($item.FullName,$dest) }
             $moves.Push(@{ From=$dest; To=$item.FullName; Folder=$item.PSIsContainer })
         }
+        [IO.File]::Move($manifest,$report)
     } catch {
         while ($moves.Count) {
             $move = $moves.Pop()
@@ -620,7 +627,8 @@ function Publish-CheckoutFiles([string] $Stage, [string] $Directory) {
         }
         throw
     }
-    foreach ($backup in $backups.Values) { Write-Host "Previous files: $backup" }
+    Write-Host "Build report: $report"
+    if (Test-Path -LiteralPath $previous) { Write-Host "Previous files: $previous" }
 }
 
 function Test-Within([string] $Child, [string] $Parent) {
@@ -664,6 +672,17 @@ try {
     Write-Host "Source mode : $mode"
     Write-Host "Toolchain   : $BaseDir"
     Write-Host "Output      : $DistDir"
+    $stageParent = $DistDir
+    if ($checkoutOutput) {
+        $stageParent = $layout.History
+        Assert-SafeDirectory $stageParent
+        foreach ($other in @($RepoDir,$BaseDir)) {
+            if ((Test-Within $stageParent $other) -or (Test-Within $other $stageParent)) {
+                throw "Checkout history must be separate from source and toolchain: $stageParent"
+            }
+        }
+        Write-Host "History     : $stageParent"
+    }
     Write-Host "Target      : $Target (x64)"
     Write-Host "Update      : $([bool]$UpdateSource)"
     Write-Host "Install     : $(-not $NoInstall)"
@@ -924,8 +943,11 @@ console.log(`Node.js ${process.versions.node}, npm ${npmVersion}: requirements s
         if ($Target -eq 'PortableDebug') { Run $node @($vite,'build','--mode','debug') } else { Run $node @($npm,'run','build') }
         if (-not (Test-Path -LiteralPath (Join-Path $RepoDir $package.main) -PathType Leaf)) { throw 'Expected Electron entry point was not generated.' }
         Step 'Packaging local Windows distribution'
-        $publishStage = Join-Path $DistDir ('_package_'+[guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $publishStage | Out-Null
+        Assert-SafeDirectory $stageParent
+        [void][IO.Directory]::CreateDirectory($stageParent)
+        $newStage = Join-Path $stageParent ('_package_'+[guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $newStage -ErrorAction Stop | Out-Null
+        $publishStage = $newStage
         $builderArgs = @($builder,'--win')
         switch ($Target) {
             'Portable' { $builderArgs += @('portable','--config.win.compression=store') }

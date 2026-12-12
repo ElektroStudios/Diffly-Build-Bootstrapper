@@ -23,13 +23,13 @@ See also my other [Build Bootstrapper projects](https://github.com/ElektroStudio
 ## Screenshots
 
 <p align="center">
-  <img src="./images/screenshot_01.png" width="48%" alt="01" />
-  <img src="./images/screenshot_02.png" width="48%" alt="02" />
+  <img src="./screenshots/01.png" width="48%" alt="01" />
+  <img src="./screenshots/02.png" width="48%" alt="02" />
 </p>
 
 <p align="center">
-  <img src="./images/screenshot_03.png" width="48%" alt="03" />
-  <img src="./images/screenshot_04.png" width="48%" alt="04" />
+  <img src="./screenshots/03.png" width="48%" alt="03" />
+  <img src="./screenshots/04.png" width="48%" alt="04" />
 </p>
 
 ## Features
@@ -145,7 +145,7 @@ Git and Node.js do not need to be manually installed beforehand on a supported e
 
 Existing checkouts use the Electron Builder output declared in `package.json`. The supported directory is `release/`. If the manifest changes, review the path or supply -DistDir.
 
-Standalone builds and explicit `-DistDir` overrides keep their timestamped directories. In an existing checkout, the script backs up conflicting output names under `.previous-<id>` in each destination and attempts to restore them if publication fails. Unrelated files stay in place.
+Standalone builds and explicit `-DistDir` overrides keep their timestamped directories. In an existing checkout, the script stages packages outside the source and stores `build-info.txt` and any displaced artifacts in the sibling `diffly-build/checkout-<run>/` directory. Backups are under `previous/`. The configuration shows the history root. Failed publication attempts to restore the previous files. Older reports and backups are left untouched.
 
 The bootstrapper checks the cached Node.js ZIP against its official SHA-256 before reuse and respects the upstream Node.js version selector.
 
