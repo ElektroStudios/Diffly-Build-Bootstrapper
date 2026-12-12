@@ -1,5 +1,7 @@
 # Engineering contracts and validation
 
+The standalone entry point is `diffly_build_bootstrapper.ps1`. Keep the dependency state generator name, README examples and regression test paths synchronized with it.
+
 ## Requirements and toolchain
 
 - Inspect the selected checkout's `package.json`, `package-lock.json`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, Electron Vite configuration and packaging hooks. CI Node.js selectors and package engines are different constraints: honor both, including npm and platform-applicable transitive engines. Use real semver semantics, not lexical comparisons. Fail closed on unsupported expressions or incompatible configurations. The initial script supports consistent literal numeric selectors; future enhancements should handle other upstream formats without guessing.
@@ -18,3 +20,21 @@
 - Windows PowerShell 5.1 compatibility, strict mode, terminating errors, explicit native exit code checks, descriptive diagnostics, and consistent blank lines between console stages. Do not silently ignore failures. Prefer absolute executable paths and process-scoped changes.
 - Test clean Windows 10/11 x64 VM, existing source, existing compatible Node, incompatible Node, cache reuse, damaged cache, hash mismatch, NoInstall missing requirements, fast-forward and dirty source rejection, all five packaging modes, no-pause and cancellation. Verify previous builds remain intact, no upstream publication, manifests unchanged, output hashes, and actual app launch/installer behavior. Test requirements parser against current and synthetic incompatible manifests. Cover first installation, second-run reuse, missing/corrupt state, changed manifests, changed Node/npm identity, missing packages or entry points, failed installation, forced reinstall, and NoInstall/ForceReinstall conflict. Preserve temporary UTF-8 console output and restore the original encoding in finally; do not reintroduce redundant publication notices. Never claim these tests passed unless executed.
 - Update README, AGENTS.md and synchronized skill copies as applicable. Keep user-facing descriptions accurate. Do not create Git commits, branches, tags or releases; deliver a ZIP and English commit suggestion.
+
+## Verified ZIP extraction
+
+Keep `Expand-ToolZip` self-contained. Verify SHA-256 first, validate paths before writing and use a fresh, owned staging directory. Use .NET extraction with local progress enabled even inside a quiet metadata request. Refresh at 500 ms intervals and on completion. Never retry cancellation, unsafe paths or failed integrity checks. For recoverable extraction errors clear only the owned stage, retry once with `Expand-Archive` and check the result. Preserve executable probes before cache reuse. Run `tests/Test-Extraction.ps1` and `tests/Test-Downloads.ps1` offline.
+
+## Windows download transport
+
+Use `Receive-DownloadFile` for direct HTTPS transfers. Prefer System32 `curl.exe`. Only unelevated processes may search PATH if that copy is missing. Keep `--disable` first, disable globbing, restrict curl redirects to HTTPS and pass the output leaf in its parent working directory. Keep the native meter attached to the console. Limit curl to two transient retries and detect stalls without imposing a short deadline on large files. Report nonzero exit codes without switching transports.
+
+When curl is unavailable, try foreground BITS for public files. Poll real byte counts, bound inactivity and clean up only the owned job. Propagate cancellation. If BITS is missing or fails, remove any owned partial file before using `Invoke-WebRequest -UseBasicParsing` with local progress suppression. Keep metadata parsing separate. Never change profiles, bypass integrity checks, replace existing caches or intercept package manager downloads.
+
+Run `tests/Test-Downloads.ps1` for offline dispatch and cancellation checks. On Windows PowerShell 5.1, also exercise real curl, BITS and web transfers, a stalled connection, Ctrl+C, corrupt files and cache reuse.
+
+The script verifies the Node.js ZIP against the official SHA-256 manifest before extraction. npm and Electron Builder continue to manage their own downloads.
+
+## Console input
+
+Read an entire line with `Read-Host`. Wait for Enter before acting on a menu selection or Y/N confirmation. Reject blank input and invalid or multiple choices. Never use a default or act on a single keystroke. Keep 0 as an explicit exit. Print one blank line after each response and avoid a second separator when a stage follows. Test the menu in a terminal, including editing a choice before pressing Enter.

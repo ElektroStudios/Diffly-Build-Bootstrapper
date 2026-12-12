@@ -1,10 +1,10 @@
 ![Diffly — Modern code diff & comparison viewer](./images/banner.png)
 
-# Diffly Interactive Build Bootstrapper
+# Diffly Build Bootstrapper
 
 ## Overview
 
-This repository provides `bootstrap_and_build_interactive.ps1`, a standalone, interactive PowerShell script designed to automate the entire [Diffly](https://github.com/svenbuild/diffly) build process for 64-bit Windows, from obtaining the source code, preparing the build environment and installing missing dependencies to compiling the application and generating portable executables and NSIS installers.
+This repository provides `diffly_build_bootstrapper.ps1`, a standalone, interactive PowerShell script designed to automate the entire [Diffly](https://github.com/svenbuild/diffly) build process for 64-bit Windows, from obtaining the source code, preparing the build environment and installing missing dependencies to compiling the application and generating portable executables and NSIS installers.
 
 You can download and run the script on its own: it automatically clones the official Diffly `main` branch if no local source checkout is available beside it. Alternatively, place it in an existing Diffly repository root or specify `-RepoDir` to build that particular checkout.
 
@@ -42,6 +42,8 @@ See also my other [Build Bootstrapper projects](https://github.com/ElektroStudio
 
 ### Interactive build configuration
 
+Type the option number and press **Enter**. You can edit your choice before submitting it. For confirmation, type **Y** or **N** and press **Enter**. Empty or invalid input repeats the prompt. Enter **0** to exit.
+
 | Target | Output |
 | --- | --- |
 | Portable | Portable executable, using the upstream uncompressed packaging configuration. |
@@ -74,6 +76,14 @@ The current upstream selects Node.js 22.x, with a minimum of 22.12.0 imposed by 
 - Preserves the upstream packaging hooks and does not invoke its release-cleanup script.
 - Publishes a new timestamped output directory only after checking the expected executable files and recording their SHA-256 checksums in `build-info.txt`.
 - Keeps generated metadata, unpacked files and other Electron Builder output in the corresponding distribution directory.
+
+### Download progress
+
+Verified ZIP files are extracted with .NET. The progress bar counts entries and refreshes at most twice per second, plus completion. If the extractor encounters a recoverable error, the script clears its temporary output and retries once using Windows PowerShell's `Expand-Archive`. The retry displays a status message without per-file updates. Cancellation, rejected archive paths and checksum failures stop extraction.
+
+The script prefers `curl.exe` for the Node.js distribution ZIP. Its progress meter shows transfer speed and, when the total size is known, an estimated time remaining. If curl is unavailable, the script tries foreground BITS and then `Invoke-WebRequest` with its progress display disabled locally. A curl error is reported without restarting the transfer through another tool.
+
+The script verifies the Node.js ZIP against the official SHA-256 manifest before extraction. npm and Electron Builder continue to manage their own downloads.
 
 ### Reliability and minimal side effects
 
@@ -133,12 +143,12 @@ Git and Node.js do not need to be manually installed beforehand on a supported e
 
 ### Option 1 — Run the standalone script (recommended)
 
-1. Download [`bootstrap_and_build_interactive.ps1`](bootstrap_and_build_interactive.ps1), or download this repository as a ZIP and extract it.
+1. Download [`diffly_build_bootstrapper.ps1`](diffly_build_bootstrapper.ps1), or download this repository as a ZIP and extract it.
 2. Save it to a writable folder such as `C:\Diffly-Build-Bootstrapper`.
 3. Open a 64-bit Windows PowerShell console in that folder and run:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\bootstrap_and_build_interactive.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\diffly_build_bootstrapper.ps1"
 ```
 
 Select the desired target, review the configuration and select Y to proceed. The script will obtain the official source and missing compilation dependencies, then compile and package Diffly.
@@ -147,7 +157,7 @@ The resulting directory structure will be similar to:
 
 ```text
 Diffly-Build-Bootstrapper/
-├── bootstrap_and_build_interactive.ps1
+├── diffly_build_bootstrapper.ps1
 ├── diffly/
 │   ├── .git/
 │   ├── node_modules/
@@ -172,7 +182,7 @@ Diffly-Build-Bootstrapper/
 By default, the script reuses the existing standalone checkout. To obtain newer official commits, run:
 
 ```powershell
-.\bootstrap_and_build_interactive.ps1 -UpdateSource
+.\diffly_build_bootstrapper.ps1 -UpdateSource
 ```
 
 This update is fast-forward-only and requires a clean checkout on the official `main` branch. Divergent history and local changes are not discarded.
@@ -182,7 +192,7 @@ This update is fast-forward-only and requires a clean checkout on the official `
 Place the script in the root of your existing Diffly checkout, or specify the source path explicitly:
 
 ```powershell
-.\bootstrap_and_build_interactive.ps1 -RepoDir 'D:\Projects\diffly'
+.\diffly_build_bootstrapper.ps1 -RepoDir 'D:\Projects\diffly'
 ```
 
 The existing source is built as-is, without cloning, fetching, pulling or switching branches. Existing dependencies are reused when validated; `node_modules` is recreated only when a clean installation is necessary or requested. Generated build files may be recreated by upstream tools.
@@ -190,25 +200,25 @@ The existing source is built as-is, without cloning, fetching, pulling or switch
 ### Unattended build
 
 ```powershell
-.\bootstrap_and_build_interactive.ps1 -Target Both -AssumeYes -NoPause
+.\diffly_build_bootstrapper.ps1 -Target Both -AssumeYes -NoPause
 ```
 
 ### Portable debug build with tests
 
 ```powershell
-.\bootstrap_and_build_interactive.ps1 -Target PortableDebug -RunTests
+.\diffly_build_bootstrapper.ps1 -Target PortableDebug -RunTests
 ```
 
 ### Reuse an existing installation without npm provisioning
 
 ```powershell
-.\bootstrap_and_build_interactive.ps1 -Target Portable -NoInstall -AssumeYes -NoPause
+.\diffly_build_bootstrapper.ps1 -Target Portable -NoInstall -AssumeYes -NoPause
 ```
 
 ### Force a clean dependency installation
 
 ```powershell
-.\bootstrap_and_build_interactive.ps1 -ForceReinstall
+.\diffly_build_bootstrapper.ps1 -ForceReinstall
 ```
 
 The bootstrapper normally reuses a validated dependency installation. Use this option to repair damaged packages or deliberately reinstall the locked dependency tree.

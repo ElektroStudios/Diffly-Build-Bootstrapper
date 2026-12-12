@@ -1,5 +1,5 @@
 ﻿<#PSScriptInfo
-.VERSION 1.0
+.VERSION 1.1
 #>
 
 # Copyright 2026 ElektroStudios
@@ -10,7 +10,7 @@
 
 <#
 .SYNOPSIS
-    Acquires, builds and packages Diffly for x64 Windows.
+    Acquires, builds and packages Diffly for Windows.
 .DESCRIPTION
     Uses the official svenbuild/diffly main branch or an explicitly selected checkout.
     Resolves Node.js requirements from upstream workflows and npm manifests.
@@ -57,7 +57,6 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
 $PSNativeCommandUseErrorActionPreference = $false
 $sourceUrl = 'https://github.com/svenbuild/diffly.git'
 $originalTls = [Net.ServicePointManager]::SecurityProtocol
@@ -72,8 +71,26 @@ $sourceLock = $null
 $exitCode = 1
 $cancelled = $false
 
+# Read a complete line so users can edit the choice before pressing Enter.
+function Read-MenuChoice([string] $Prompt, [string[]] $Allowed) {
+    while ($true) {
+        $line = Read-Host $Prompt
+        if ($null -eq $line) { throw 'Input ended before a choice was submitted.' }
+        $choice = $line.Trim()
+        Write-Host ''
+        if ($choice -in $Allowed) {
+            $script:MenuGapWritten = $true
+            return $choice
+        }
+        Write-Host ("Enter one of the following options: {0}." -f ($Allowed -join ', ')) -ForegroundColor Yellow
+    }
+}
+
 function Step([string] $Message) {
-    Write-Host "`n=== $Message ===" -ForegroundColor Cyan
+    # The prompt already printed the separator before the next stage.
+    if (-not (Get-Variable -Name MenuGapWritten -Scope Script -ValueOnly -ErrorAction Ignore)) { Write-Host '' }
+    $script:MenuGapWritten = $false
+    Write-Host "=== $Message ===" -ForegroundColor Cyan
 }
 
 # Native stdout is displayed rather than leaked into a function's return value.
@@ -125,7 +142,127 @@ function Register-AppInstaller {
         } catch { Write-Verbose $_.Exception.Message }
     }
 }
+function Quote-NativeArgument([string]$Value) {
+    # Windows CommandLineToArgvW/CRT-compatible quoting, including trailing backslashes.
+    if ($Value.Length -gt 0 -and $Value -notmatch '[\s"]') { return $Value }
+    $b = [System.Text.StringBuilder]::new()
+    [void]$b.Append('"'); $slashes = 0
+    foreach ($ch in $Value.ToCharArray()) {
+        if ($ch -eq '\') { $slashes++; continue }
+        if ($ch -eq '"') { [void]$b.Append(('\' * (2 * $slashes + 1))); [void]$b.Append('"') }
+        else { [void]$b.Append(('\' * $slashes)); [void]$b.Append($ch) }
+        $slashes = 0
+    }
+    [void]$b.Append(('\' * (2 * $slashes))); [void]$b.Append('"'); $b.ToString()
+}
+function Join-NativeArguments([string[]]$Arguments) { (($Arguments | ForEach-Object { Quote-NativeArgument $_ }) -join ' ') }
+function Get-DownloadCurl {
+    # Prefer the Windows-provided executable. Never resolve PowerShell's curl alias.
+    $systemCurl = Join-Path $env:SystemRoot 'System32\curl.exe'
+    if ([IO.File]::Exists($systemCurl)) { return $systemCurl }
+    # An elevated bootstrapper must not execute a user-controlled PATH binary.
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try {
+        $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+        if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { return $null }
+    } finally { $identity.Dispose() }
+    $command = Get-Command -Name 'curl.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $command) { return $command.Source }
+    return $null
+}
+function Invoke-CurlDownload([string]$Curl,[string]$Uri,[string]$Path) {
+    # Ignore .curlrc. Use the directory and leaf separately to avoid Windows output glob errors.
+    $arguments = @('--disable','--globoff','--fail','--location','--proto','=https','--proto-redir','=https',
+        '--connect-timeout','30','--speed-limit','1','--speed-time','120','--retry','2')
+    $arguments += @('--output',[IO.Path]::GetFileName($Path),'--url',$Uri)
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $Curl
+    $info.WorkingDirectory = [IO.Path]::GetDirectoryName($Path)
+    $info.Arguments = Join-NativeArguments $arguments
+    $info.UseShellExecute = $false
+    # Inherit stdout/stderr so the native meter is visible and never enters a PS pipeline.
+    $process = [Diagnostics.Process]::new(); $process.StartInfo = $info
+    $started = $false
+    try {
+        if (-not $process.Start()) { throw 'Unable to start curl.exe.' }
+        $started = $true
+        while (-not $process.WaitForExit(250)) { }
+        if ($process.ExitCode -ne 0) { throw "curl.exe download failed (exit $($process.ExitCode))." }
+    } finally {
+        # Cancel only this operation's own process, never other curl sessions.
+        if ($started -and -not $process.HasExited) {
+            try { $process.Kill(); $process.WaitForExit() } catch { if (-not $process.HasExited) { throw } }
+        }
+        $process.Dispose()
+    }
+}
+function Invoke-BitsDownload([string]$Uri,[string]$Path) {
+    $job = $null
+    try {
+        Import-Module BitsTransfer -ErrorAction Stop
+        $job = Start-BitsTransfer -Source $Uri -Destination $Path -Priority Foreground -Asynchronous -DisplayName ('Bootstrapper-download-'+[Guid]::NewGuid().ToString('N')) -ErrorAction Stop
+        $lastBytes = [uint64]0; $idle = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            try { $state = Get-BitsTransfer -JobId $job.JobId -ErrorAction Stop }
+            catch {
+                if ($_.CategoryInfo.Category -eq 'ObjectNotFound') { throw [OperationCanceledException]::new('BITS job no longer exists.') }
+                throw
+            }
+            if ($null -eq $state) { throw [OperationCanceledException]::new('BITS job no longer exists.') }
+            $job = $state
+            switch ([string]$job.JobState) {
+                'Transferred' { Complete-BitsTransfer -BitsJob $job -ErrorAction Stop | Out-Null; $job = $null; return }
+                'Error' { throw "BITS transfer failed: $($job.ErrorDescription)" }
+                'TransientError' { throw "BITS transient transfer error: $($job.ErrorDescription)" }
+                { $_ -in @('Cancelled','Canceled') } { throw [OperationCanceledException]::new('BITS transfer was cancelled.') }
+                'Suspended' { throw [OperationCanceledException]::new('BITS transfer was suspended.') }
+                'Acknowledged' { throw 'BITS transfer ended unexpectedly.' }
+            }
+            $received = [uint64]$job.BytesTransferred
+            if ($received -ne $lastBytes) { $lastBytes = $received; $idle.Restart() }
+            if ($idle.Elapsed.TotalSeconds -ge 120) { throw 'BITS transfer made no progress for 120 seconds.' }
+            if ($job.BytesTotal -gt 0 -and $job.BytesTotal -ne [uint64]::MaxValue) {
+                Write-Host ('  BITS: {0:N1} / {1:N1} MiB ({2:N1}%)' -f ($received/1MB),($job.BytesTotal/1MB),(100.0*$received/$job.BytesTotal))
+            } else { Write-Host ('  BITS: {0:N1} MiB received' -f ($received/1MB)) }
+            Start-Sleep -Seconds 5
+        } while ($true)
+    } finally {
+        if ($null -ne $job) { Remove-BitsTransfer -BitsJob $job -Confirm:$false -ErrorAction SilentlyContinue }
+    }
+}
+# Public HTTPS files only. The caller owns staging, verification, promotion and cleanup.
+function Receive-DownloadFile([string]$Uri,[string]$Path,[int]$TimeoutSec=900) {
+    if (-not [IO.Path]::IsPathRooted($Path) -or $Path.Length -ge 260) { throw 'Use a shorter, absolute download path.' }
+    if (-not ([uri]$Uri).IsAbsoluteUri -or ([uri]$Uri).Scheme -ne 'https') { throw 'Only HTTPS downloads are supported.' }
+    if (Test-Path -LiteralPath $Path) { throw 'Download destination already exists; refusing to overwrite it.' }
+    $curl = Get-DownloadCurl
+    if ($curl) {
+        Write-Host 'Download transport: curl.exe'
+        # A present, compatible curl failing is an actionable error, not a reason to redownload.
+        Invoke-CurlDownload $curl $Uri $Path
+    } else {
+        $completed = $false
+        if (Get-Command -Name Start-BitsTransfer -ErrorAction SilentlyContinue) {
+            Write-Host 'Download transport: BITS (foreground)'
+            try { Invoke-BitsDownload $Uri $Path; $completed = $true }
+            catch {
+                if ($_.Exception -is [System.Management.Automation.PipelineStoppedException] -or $_.Exception -is [OperationCanceledException]) { throw }
+                Write-Warning "BITS failed: $($_.Exception.Message). Falling back to Invoke-WebRequest."
+                if ([IO.File]::Exists($Path)) { [IO.File]::Delete($Path) }
+            }
+        }
+        if (-not $completed) {
+            Write-Host 'Download transport: Invoke-WebRequest (console progress disabled)'
+            # Local preference only: avoid the Windows PowerShell 5.1 rendering bottleneck.
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -UseBasicParsing -Uri $Uri -TimeoutSec $TimeoutSec -OutFile $Path -ErrorAction Stop
+        }
+    }
+    if (-not [IO.File]::Exists($Path) -or (Get-Item -LiteralPath $Path -Force).Length -le 0) { throw 'Download did not produce a nonempty file.' }
+}
+
 function Ensure-WinGet {
+    $ProgressPreference = 'SilentlyContinue'
     Refresh-Path
     $exe = Find-WorkingWinGet
     if ($exe) { return $exe }
@@ -256,7 +393,100 @@ function Find-Node {
     }
     return ''
 }
+# The caller has verified SHA-256 and owns the staging path. Validate every
+# entry before either extractor runs. Keep the input read-locked across retries.
+function Expand-ToolZip([string] $Archive, [string] $Stage) {
+    $ProgressPreference = 'Continue'
+    $activity = 'Extracting ' + [IO.Path]::GetFileName($Archive)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Add-Type -AssemblyName System.IO.Compression -ErrorAction Stop
+    $stream = [IO.File]::OpenRead($Archive)
+    $zip = $null
+    try {
+        $zip = [IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Read,$true)
+        $total = $zip.Entries.Count
+        if (-not $total) { throw "Empty ZIP: $Archive" }
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $paths = [Collections.Generic.List[string]]::new($total)
+        $separator = [IO.Path]::DirectorySeparatorChar
+        $prefix = [IO.Path]::GetFullPath($Stage) + $separator
+        $attributesAvailable = $null -ne $zip.Entries[0].PSObject.Properties['ExternalAttributes']
+        Write-Progress -Id 31 -Activity $activity -Status ('Checking {0:N0} entries' -f $total) -PercentComplete 0
+        foreach ($entry in $zip.Entries) {
+            $name = $entry.FullName.Replace('\','/')
+            $directory = $name.EndsWith('/')
+            if ($name -match '(^/|//|[\x00-\x1f:<>|?*"]|[ .](/|$)|(^|/)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|/|$))' -or
+                -not $name -or ($directory -and $entry.Length) -or
+                ($attributesAvailable -and (($entry.ExternalAttributes -band 0x400) -or
+                    (($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000))) {
+                throw "Unsafe ZIP entry: $name"
+            }
+            $path = [IO.Path]::GetFullPath($prefix + $name.Replace([char]'/',$separator))
+            if (-not $path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or
+                -not $seen.Add($path.TrimEnd($separator))) { throw "Unsafe or duplicate ZIP entry: $name" }
+            $paths.Add($path)
+        }
+        New-Item -ItemType Directory -Path $Stage -ErrorAction Stop | Out-Null
+        try {
+            Expand-ZipEntries $zip $paths $activity
+        } catch {
+            $cause = $_.Exception.GetBaseException()
+            if ($cause -is [OperationCanceledException] -or $cause -is [Management.Automation.PipelineStoppedException] -or
+                $cause -is [IO.InvalidDataException] -or $cause -is [UnauthorizedAccessException] -or
+                $cause -is [Security.SecurityException] -or $cause -is [IO.PathTooLongException] -or
+                ($cause.HResult -band 65535) -in @(39,112)) { throw }
+            Write-Warning ".NET extraction failed: $($cause.Message). Retrying with Expand-Archive."
+            [IO.Directory]::Delete($Stage,$true)
+            New-Item -ItemType Directory -Path $Stage -ErrorAction Stop | Out-Null
+            Write-Progress -Id 31 -Activity $activity -Status 'Retrying with Expand-Archive' -PercentComplete -1
+            & {
+                $ProgressPreference = 'SilentlyContinue'
+                Expand-Archive -LiteralPath $Archive -DestinationPath $Stage -ErrorAction Stop
+            }
+            # Older module versions can skip entries. Check the complete retry.
+            for ($i = 0; $i -lt $total; $i++) {
+                $path = $paths[$i]
+                if ($path.EndsWith([string]$separator)) {
+                    [void][IO.Directory]::CreateDirectory($path)
+                } elseif (-not [IO.File]::Exists($path) -or [IO.FileInfo]::new($path).Length -ne $zip.Entries[$i].Length) {
+                    throw "Incomplete Expand-Archive output: $path"
+                }
+            }
+        }
+        Write-Host ('Extracted {0:N0} entries in {1:N1} s.' -f $total,$clock.Elapsed.TotalSeconds)
+    } finally {
+        if ($null -ne $zip) { $zip.Dispose() }
+        $stream.Dispose()
+        Write-Progress -Id 31 -Activity $activity -Completed
+    }
+}
+
+function Expand-ZipEntries($Zip, $Paths, [string] $Activity) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+    $total = $Zip.Entries.Count
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $parents = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $done = 0
+    foreach ($entry in $Zip.Entries) {
+        $path = $Paths[$done]
+        if ($path.EndsWith([string][IO.Path]::DirectorySeparatorChar)) {
+            [void][IO.Directory]::CreateDirectory($path)
+        } else {
+            $parent = [IO.Path]::GetDirectoryName($path)
+            if ($parents.Add($parent)) { [void][IO.Directory]::CreateDirectory($parent) }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$path,$false)
+        }
+        $done++
+        if ($timer.ElapsedMilliseconds -ge 500 -or $done -eq $total) {
+            $percent = [Math]::Floor(100.0 * $done / $total)
+            Write-Progress -Id 31 -Activity $Activity -Status ('{0}% ({1:N0} / {2:N0} entries)' -f $percent,$done,$total) -PercentComplete $percent
+            $timer.Restart()
+        }
+    }
+}
+
 function Get-NodeDistribution([string] $Version) {
+    $ProgressPreference = 'SilentlyContinue'
     $folder = "node-$Version-win-x64"
     $archive = "$folder.zip"
     $destination = Join-Path $BaseDir $folder
@@ -268,15 +498,17 @@ function Get-NodeDistribution([string] $Version) {
     $expectedHash = $hashMatches[0].Groups[1].Value
     $archivePath = Join-Path $workDir $archive
     Write-Host "Downloading $archive"
-    Invoke-WebRequest -Uri "$url/$archive" -OutFile $archivePath -UseBasicParsing
+    Receive-DownloadFile -Uri "$url/$archive" -Path $archivePath
     if ((Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -ine $expectedHash) { throw "SHA-256 mismatch: $archive" }
     Write-Host 'SHA-256 verified.' -ForegroundColor Green
-    Expand-Archive -LiteralPath $archivePath -DestinationPath $workDir
-    $extracted = Join-Path $workDir $folder
+    $stage = Join-Path $workDir ('zip-' + $Version)
+    Expand-ToolZip $archivePath $stage
+    $extracted = Join-Path $stage $folder
     if ((Capture (Join-Path $extracted 'node.exe') @('--version')) -cne $Version) { throw 'Extracted Node.js version differs from the selected release.' }
     return $extracted
 }
 function Install-Node {
+    $ProgressPreference = 'SilentlyContinue'
     if ($NoInstall) { throw 'No compatible Node.js installation found; -NoInstall forbids provisioning.' }
     Step 'Resolving an official Node.js distribution'
     $releases = Invoke-RestMethod -Uri 'https://nodejs.org/dist/index.json' -UseBasicParsing
@@ -301,19 +533,21 @@ function Install-Node {
     return $destination
 }
 function Select-Target {
-    Write-Host "`nSelect build target:" -ForegroundColor Cyan
+    if ([Console]::IsInputRedirected) { throw 'Specify -Target for noninteractive input.' }
+    Write-Host "`nSelect build target:`n" -ForegroundColor Cyan
     Write-Host '  [1] Portable'
     Write-Host '  [2] Installer'
     Write-Host '  [3] Portable + Installer'
     Write-Host '  [4] Portable (Debug)'
     Write-Host '  [5] Unpacked application'
-    Write-Host "`n  [0] Exit"
-    do { $choice = Read-Host 'Select an option [0-5]' } while ($choice -notmatch '^[0-5]$')
+    Write-Host "`n  [0] Exit`n"
+    $choice = Read-MenuChoice 'Select an option [0-5]' ([string[]](0..5))
     return @('Exit','Portable','Installer','Both','PortableDebug','Unpacked')[[int]$choice]
 }
 function Confirm-Build {
     if ($AssumeYes) { return $true }
-    do { $answer = Read-Host 'Continue? [Y/N]' } while ($answer -notmatch '^[YN]$')
+    if ([Console]::IsInputRedirected) { throw 'Specify -Target and -AssumeYes for noninteractive input.' }
+    $answer = Read-MenuChoice 'Continue? [Y/N]' @('Y','N')
     return ($answer -ieq 'Y')
 }
 function Assert-SafeDirectory([string] $Path) {
@@ -441,7 +675,7 @@ const statePath = path.join(root, 'node_modules', '.diffly-bootstrapper-state.js
 const sha256 = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 // JSON does not support comments; use a descriptive metadata object instead.
 const stateDocumentation = {
-  generatedBy: 'bootstrap_and_build_interactive.ps1 (Diffly Build Bootstrapper)',
+  generatedBy: 'diffly_build_bootstrapper.ps1 (Diffly Build Bootstrapper)',
   purpose: 'Records a validated npm dependency installation to avoid reinstalling node_modules on every build.',
   contents: 'SHA-256 hashes of package.json and package-lock.json, Node.js and npm versions, Node ABI, platform, architecture, and installed optional packages.',
   safeToDelete: true,
