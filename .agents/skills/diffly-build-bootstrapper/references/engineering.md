@@ -13,7 +13,7 @@ The standalone entry point is `diffly_build_bootstrapper.ps1`. Keep the dependen
 
 - Official origin: https://github.com/svenbuild/diffly.git, branch main. Reuse standalone source by default, validate origin and branch, update only when explicitly requested and fast-forwardable with a clean checkout. Existing checkout mode builds as-is. Do not reset, switch branches, force pull or delete source files. npm ci may recreate generated node_modules, and upstream build outputs may be overwritten.
 - Preserve the five targets: portable, NSIS installer, both, debug portable, unpacked. Match actual upstream build scripts and debug semantics. Use locked local Electron Builder and explicit --publish never, preserving upstream hooks. Never invoke the upstream cleanup script against a user's previous distributions. Isolate output, validate expected executables, generate build-info.txt and publish locally only after success. No implicit release publishing or credential use.
-- Keep source/cache/output paths separate. Clean only owned unique staging directories. Preserve previously completed distributions. Avoid unsafe wildcard deletion, reparse-point traversal and concurrent writes. Restore process environment and TLS settings; do not modify user npm settings or global PATH unnecessarily.
+- Keep cache and external output separate from source. Allow only the documented native checkout destination inside source. Clean only owned unique staging directories. Preserve previously completed distributions. Avoid unsafe wildcard deletion, reparse-point traversal and concurrent writes. Restore process environment and TLS settings; do not modify user npm settings or global PATH unnecessarily.
 
 ## Coding and testing
 
@@ -38,3 +38,13 @@ The script verifies the Node.js ZIP against the official SHA-256 manifest before
 ## Console input
 
 Read an entire line with `Read-Host`. Wait for Enter before acting on a menu selection or Y/N confirmation. Reject blank input and invalid or multiple choices. Never use a default or act on a single keystroke. Keep 0 as an explicit exit. Print one blank line after each response and avoid a second separator when a stage follows. Test the menu in a terminal, including editing a choice before pressing Enter.
+
+## Output, dependencies and verification
+
+Use the Electron Builder output declared in package.json for existing checkouts. The supported directory is release. If the manifest changes, review the path or supply -DistDir.
+
+Standalone builds and explicit `-DistDir` overrides keep their timestamped directories. In an existing checkout, the script backs up conflicting output names under `.previous-<id>` in each destination and attempts to restore them if publication fails. Unrelated files stay in place.
+
+Reuse a cached Node.js ZIP after checking its SHA-256 against the official checksum. Keep the upstream Node.js version selector.
+
+Use regional grouping for displayed counts and sizes. Keep versions, checksums, identifiers and machine inputs literal. Run the offline scripts in `tests/` individually with `-NoProfile` (`Test-Downloads.ps1`, `Test-Extraction.ps1`, `Test-Menu.ps1`, `Test-Output.ps1`, `Test-Requirements.ps1`).

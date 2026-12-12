@@ -31,6 +31,7 @@ $script:updates = @()
 function Write-Progress($Id,$Activity,$Status,$PercentComplete,[switch]$Completed) {
     if ($Id -eq 31) {
         if ($ProgressPreference -ne 'Continue') { throw 'Progress not enabled locally' }
+        if ($PercentComplete -eq 100) { $script:lastStatus = $Status }
         $script:updates += $(if ($Completed) { 'closed' } else { "$PercentComplete" })
     }
 }
@@ -48,6 +49,11 @@ try {
         -not [IO.Directory]::Exists("$stage/empty")) { throw 'Wrong extracted content' }
     Assert-Rejected { Expand-ToolZip $valid $stage } '.'
     if (-not [IO.File]::Exists("$stage/two.txt")) { throw 'Existing staging directory changed' }
+    $many = Join-Path $root 'counts.zip'
+    New-TestZip $many @(1..1001 | ForEach-Object { "dir$_/" })
+    Expand-ToolZip $many (Join-Path $root 'counts')
+    $formatted = (1001).ToString('N0')
+    if (-not $script:lastStatus.Contains("$formatted / $formatted entries")) { throw 'Missing regional grouping in ZIP progress' }
     $retry = Join-Path $root 'retry'
     & {
         function Expand-ZipEntries {

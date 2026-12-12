@@ -18,7 +18,8 @@
 .PARAMETER RepoDir
     Existing Diffly checkout to build as-is.
 .PARAMETER DistDir
-    Parent directory for timestamped distributions.
+    External timestamped output parent. Standalone default: diffly-build.
+    Existing checkout default: release/.
 .PARAMETER BaseDir
     Reusable Node.js, npm and Electron cache directory.
 .PARAMETER NodeDir
@@ -496,10 +497,24 @@ function Get-NodeDistribution([string] $Version) {
     $hashMatches = [regex]::Matches($sums,('(?m)^([a-fA-F0-9]{64})\s+\*?'+[regex]::Escape($archive)+'\s*$'))
     if ($hashMatches.Count -ne 1) { throw "No unique published SHA-256 for $archive" }
     $expectedHash = $hashMatches[0].Groups[1].Value
-    $archivePath = Join-Path $workDir $archive
-    Write-Host "Downloading $archive"
-    Receive-DownloadFile -Uri "$url/$archive" -Path $archivePath
-    if ((Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -ine $expectedHash) { throw "SHA-256 mismatch: $archive" }
+    $downloads = Join-Path $BaseDir 'downloads'
+    Assert-SafeDirectory $downloads
+    [void][IO.Directory]::CreateDirectory($downloads)
+    $archivePath = Join-Path $downloads $archive
+    if (Test-Path -LiteralPath $archivePath) {
+        $cachedZip = Get-Item -LiteralPath $archivePath -Force
+        if ($cachedZip.PSIsContainer -or ($cachedZip.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -ine $expectedHash) {
+            throw "SHA-256 mismatch or unsafe cached archive: $archivePath"
+        }
+        Write-Host "Reusing verified $archive"
+    } else {
+        $partial = Join-Path $workDir $archive
+        Write-Host "Downloading $archive"
+        Receive-DownloadFile -Uri "$url/$archive" -Path $partial
+        if ((Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash -ine $expectedHash) { throw "SHA-256 mismatch: $archive" }
+        [IO.File]::Move($partial,$archivePath)
+    }
     Write-Host 'SHA-256 verified.' -ForegroundColor Green
     $stage = Join-Path $workDir ('zip-' + $Version)
     Expand-ToolZip $archivePath $stage
@@ -559,6 +574,55 @@ function Assert-SafeDirectory([string] $Path) {
 function Get-FullPath([string] $Path) {
     return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
 }
+function Resolve-BuildOutput([string] $SourceRoot, [string] $Parent, [bool] $Standalone, [string] $Override) {
+    if ($Override) { return [pscustomobject]@{ InCheckout=$false; Path=(Get-FullPath $Override) } }
+    if ($Standalone) { return [pscustomobject]@{ InCheckout=$false; Path=(Join-Path $Parent 'diffly-build') } }
+    $manifest = Get-Content -LiteralPath (Join-Path $SourceRoot 'package.json') -Raw | ConvertFrom-Json
+    if ($manifest.build.directories.output -cne 'release') { throw 'Unrecognized Electron Builder output. Review package.json or supply -DistDir.' }
+    return [pscustomobject]@{ InCheckout=$true; Path=(Join-Path $SourceRoot 'release') }
+}
+
+# Only move validated, staged artifacts. Never clean the checkout's output
+# directory. Preserve colliding names and roll the batch back on failure.
+function Publish-CheckoutFiles([string] $Stage, [string] $Directory) {
+    $id = '.previous-' + [guid]::NewGuid().ToString('N')
+    $moves = [Collections.Generic.Stack[object]]::new()
+    $backups = @{}
+    try {
+        foreach ($item in @(Get-ChildItem -LiteralPath $Stage -Force)) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link: $($item.FullName)" }
+            $folder = $Directory
+            Assert-SafeDirectory $folder
+            [void][IO.Directory]::CreateDirectory($folder)
+            $dest = Join-Path $folder $item.Name
+            if (Test-Path -LiteralPath $dest) {
+                $prior = Get-Item -LiteralPath $dest -Force
+                if ($prior.PSIsContainer -ne $item.PSIsContainer -or ($prior.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw "Incompatible output path: $dest"
+                }
+                if (-not $backups.ContainsKey($folder)) {
+                    $backups[$folder] = Join-Path $folder $id
+                    New-Item -ItemType Directory -Path $backups[$folder] -ErrorAction Stop | Out-Null
+                }
+                $saved = Join-Path $backups[$folder] $item.Name
+                if ($item.PSIsContainer) { [IO.Directory]::Move($dest,$saved) } else { [IO.File]::Move($dest,$saved) }
+                $moves.Push(@{ From=$saved; To=$dest; Folder=$item.PSIsContainer })
+            }
+            if ($item.PSIsContainer) { [IO.Directory]::Move($item.FullName,$dest) } else { [IO.File]::Move($item.FullName,$dest) }
+            $moves.Push(@{ From=$dest; To=$item.FullName; Folder=$item.PSIsContainer })
+        }
+    } catch {
+        while ($moves.Count) {
+            $move = $moves.Pop()
+            try {
+                if ($move.Folder) { [IO.Directory]::Move($move.From,$move.To) } else { [IO.File]::Move($move.From,$move.To) }
+            } catch { Write-Warning "Could not restore $($move.To) from $($move.From): $($_.Exception.Message)" }
+        }
+        throw
+    }
+    foreach ($backup in $backups.Values) { Write-Host "Previous files: $backup" }
+}
+
 function Test-Within([string] $Child, [string] $Parent) {
     $c = [IO.Path]::GetFullPath($Child).TrimEnd('\')
     $p = [IO.Path]::GetFullPath($Parent).TrimEnd('\')
@@ -582,12 +646,13 @@ try {
     }
     $RepoDir = Get-FullPath $RepoDir
     if (-not $standalone -and $UpdateSource) { throw '-UpdateSource is available only in standalone mode.' }
-    if (-not $DistDir) { $DistDir = Join-Path (Split-Path -Parent $RepoDir) 'diffly-build' }
+    $layout = Resolve-BuildOutput $RepoDir (Split-Path -Parent $RepoDir) $standalone $DistDir
+    $checkoutOutput = $layout.InCheckout
+    $DistDir = $layout.Path
     if (-not $BaseDir) { $BaseDir = Join-Path (Split-Path -Parent $RepoDir) 'diffly-toolchain' }
-    $DistDir = Get-FullPath $DistDir
     $BaseDir = Get-FullPath $BaseDir
     if ($NodeDir) { $NodeDir = Get-FullPath $NodeDir }
-    if ((Test-Within $RepoDir $DistDir) -or (Test-Within $DistDir $RepoDir) -or
+    if ((Test-Within $RepoDir $DistDir) -or (-not $checkoutOutput -and (Test-Within $DistDir $RepoDir)) -or
         (Test-Within $RepoDir $BaseDir) -or (Test-Within $BaseDir $RepoDir) -or
         (Test-Within $DistDir $BaseDir) -or (Test-Within $BaseDir $DistDir)) {
         throw 'Source, output and cache directories must be separate, non-nested paths.'
@@ -896,10 +961,15 @@ console.log(`Node.js ${process.versions.node}, npm ${npmVersion}: requirements s
     $manifest = @("Diffly: $($package.version)","Source: $RepoDir","Git commit: $commit","Target: $Target","Architecture: x64","Node.js: $nodeVersion","npm: $npmVersion","package-lock.json SHA-256: $lockHash")
     foreach ($artifact in $artifacts) { $manifest += "$($artifact.Name) SHA-256: $((Get-FileHash -LiteralPath $artifact.FullName -Algorithm SHA256).Hash)" }
     $manifest | Set-Content -LiteralPath (Join-Path $publishStage 'build-info.txt') -Encoding UTF8
-    $final = Join-Path $DistDir ("$($package.version)-$Target-"+(Get-Date -Format 'yyyy-MM-dd_HH-mm-ss-fff'))
-    if (Test-Path -LiteralPath $final) { throw "Output already exists: $final" }
-    Move-Item -LiteralPath $publishStage -Destination $final
-    $publishStage = ''
+    if ($checkoutOutput) {
+        Publish-CheckoutFiles $publishStage $DistDir
+        $final = $DistDir
+    } else {
+        $final = Join-Path $DistDir ("$($package.version)-$Target-"+(Get-Date -Format 'yyyy-MM-dd_HH-mm-ss-fff'))
+        if (Test-Path -LiteralPath $final) { throw "Output already exists: $final" }
+        Move-Item -LiteralPath $publishStage -Destination $final
+        $publishStage = ''
+    }
     Step 'Build completed'
     Write-Host "Output: $final" -ForegroundColor Green
     $exitCode = 0
