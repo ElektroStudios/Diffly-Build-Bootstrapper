@@ -2,7 +2,7 @@
 # Load definitions only. No bootstrapper entry point, network, BITS service or installation.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$path = Join-Path (Split-Path -Parent $PSScriptRoot) 'diffly_build_bootstrapper.ps1'
+$path = Join-Path (Split-Path -Parent $PSScriptRoot) 'src/diffly_build_bootstrapper.ps1'
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$null,[ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }

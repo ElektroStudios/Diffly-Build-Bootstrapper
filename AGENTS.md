@@ -8,3 +8,7 @@ Use the `diffly-build-bootstrapper` skill in `.agents/skills/diffly-build-bootst
 - Keep standalone and existing-checkout modes, interactive target selection, explicit updates, and installation restrictions. Never reset source changes, overwrite previous distributions, publish releases or enable implicit signing.
 - Write English identifiers, comments, console messages and documentation. Use explicit error handling, checked native exit codes and clear console spacing. Keep PowerShell 5.1 compatibility.
 - Update README and both skill copies with functional changes. Do not claim Windows testing unless actually performed. Deliver requested changes as ZIP files; do not make commits, branches, tags or releases on behalf of the maintainer.
+
+## Repository layout
+
+Maintain the standalone entry point at `src/diffly_build_bootstrapper.ps1`. Keep `tests/` at the root and run the PowerShell tests from there. Preserve the existing source, cache and output locations when changing script paths.

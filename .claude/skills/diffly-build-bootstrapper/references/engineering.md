@@ -1,6 +1,6 @@
 # Engineering contracts and validation
 
-The standalone entry point is `diffly_build_bootstrapper.ps1`. Keep the dependency state generator name, README examples and regression test paths synchronized with it.
+The standalone entry point is `src/diffly_build_bootstrapper.ps1`. Keep the dependency state generator name, README examples and regression test paths synchronized with it.
 
 ## Requirements and toolchain
 
@@ -52,3 +52,7 @@ Use regional grouping for displayed counts and sizes. Keep versions, checksums, 
 ## Git working tree
 
 Keep bootstrapper reports, backups and private packaging stages outside the upstream checkout. Never edit upstream Git ignore rules, index or tracked files to hide generated artifacts. Compare Git status before and after a repeated build, including untracked files. Preserve pre-existing changes and recovery files. Preserve the Electron Builder release directory for packaged outputs. Save reports and displaced artifacts in the sibling diffly-build directory. Verify Git status, collisions and rollback in an isolated checkout. Run `tests/Test-GitStatus.ps1` with Git available.
+
+## Repository layout
+
+Keep `src/diffly_build_bootstrapper.ps1` self-contained and keep `tests/` at the repository root. Update README links, test paths and `.sonarcloud.properties` together. Run `tests/Test-Layout.ps1` after layout changes. Preserve the root working directories for full checkouts and the script directory for individual downloads, including standalone folders named `src`. Preserve the release asset filename.

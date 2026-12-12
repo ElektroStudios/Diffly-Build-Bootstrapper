@@ -4,7 +4,7 @@
 
 ## Overview
 
-This repository provides `diffly_build_bootstrapper.ps1`, a standalone, interactive PowerShell script designed to automate the entire [Diffly](https://github.com/svenbuild/diffly) build process for 64-bit Windows, from obtaining the source code, preparing the build environment and installing missing dependencies to compiling the application and generating portable executables and NSIS installers.
+This repository provides [`src/diffly_build_bootstrapper.ps1`](src/diffly_build_bootstrapper.ps1), a standalone, interactive PowerShell script designed to automate the entire [Diffly](https://github.com/svenbuild/diffly) build process for 64-bit Windows, from obtaining the source code, preparing the build environment and installing missing dependencies to compiling the application and generating portable executables and NSIS installers.
 
 You can download and run the script on its own: it automatically clones the official Diffly `main` branch if no local source checkout is available beside it. Alternatively, place it in an existing Diffly repository root or specify `-RepoDir` to build that particular checkout.
 
@@ -37,7 +37,7 @@ See also my other [Build Bootstrapper projects](https://github.com/ElektroStudio
 ### Automatic source acquisition
 
 - **Standalone mode:** Clones the official `https://github.com/svenbuild/diffly.git` repository at the `main` branch into a `diffly` subdirectory alongside the script, preserving Git history, tags and submodules.
-- **Existing checkout mode:** Builds the source beside the script or the checkout specified with `-RepoDir`, without automatically updating or changing its branch.
+- **Existing checkout mode:** Builds the checkout containing the separately downloaded script or the checkout specified with `-RepoDir`, without automatically updating or changing its branch.
 - **Explicit source updates:** Reuses the standalone checkout by default. `-UpdateSource` fetches and fast-forwards a clean official clone without resetting, discarding changes or switching branches.
 
 ### Interactive build configuration
@@ -151,13 +151,19 @@ The bootstrapper checks the cached Node.js ZIP against its official SHA-256 befo
 
 ### Option 1 — Run the standalone script (recommended)
 
-1. Download [`diffly_build_bootstrapper.ps1`](diffly_build_bootstrapper.ps1), or download this repository as a ZIP and extract it.
-2. Save it to a writable folder such as `C:\Diffly-Build-Bootstrapper`.
-3. Open a 64-bit Windows PowerShell console in that folder and run:
+**Full repository** — Clone or extract this repository to a writable path without spaces, such as `C:\Diffly-Build-Bootstrapper`. Open a 64-bit Windows PowerShell console in the repository root and run
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\src\diffly_build_bootstrapper.ps1"
+```
+
+**Single file** — Download [`diffly_build_bootstrapper.ps1`](https://raw.githubusercontent.com/ElektroStudios/Diffly-Build-Bootstrapper/main/src/diffly_build_bootstrapper.ps1) and run this command from the folder containing the file
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\diffly_build_bootstrapper.ps1"
 ```
+
+The examples below use the repository layout. For a separate download, omit `src\` from the script path. In a full clone or ZIP, the script recognizes the root by its README and `tests/` directory. Generated files keep their previous locations outside `src/`. A separate download uses its own folder as the starting point.
 
 Select the desired target, review the configuration and select Y to proceed. The script will obtain the official source and missing compilation dependencies, then compile and package Diffly.
 
@@ -165,7 +171,8 @@ The resulting directory structure will be similar to:
 
 ```text
 Diffly-Build-Bootstrapper/
-├── diffly_build_bootstrapper.ps1
+├── src/
+│   └── diffly_build_bootstrapper.ps1
 ├── diffly/
 │   ├── .git/
 │   ├── node_modules/
@@ -190,7 +197,7 @@ Diffly-Build-Bootstrapper/
 By default, the script reuses the existing standalone checkout. To obtain newer official commits, run:
 
 ```powershell
-.\diffly_build_bootstrapper.ps1 -UpdateSource
+.\src\diffly_build_bootstrapper.ps1 -UpdateSource
 ```
 
 This update is fast-forward-only and requires a clean checkout on the official `main` branch. Divergent history and local changes are not discarded.
@@ -200,7 +207,7 @@ This update is fast-forward-only and requires a clean checkout on the official `
 Place the script in the root of your existing Diffly checkout, or specify the source path explicitly:
 
 ```powershell
-.\diffly_build_bootstrapper.ps1 -RepoDir 'D:\Projects\diffly'
+.\src\diffly_build_bootstrapper.ps1 -RepoDir 'D:\Projects\diffly'
 ```
 
 The existing source is built as-is, without cloning, fetching, pulling or switching branches. Existing dependencies are reused when validated; `node_modules` is recreated only when a clean installation is necessary or requested. Generated build files may be recreated by upstream tools.
@@ -208,25 +215,25 @@ The existing source is built as-is, without cloning, fetching, pulling or switch
 ### Unattended build
 
 ```powershell
-.\diffly_build_bootstrapper.ps1 -Target Both -AssumeYes -NoPause
+.\src\diffly_build_bootstrapper.ps1 -Target Both -AssumeYes -NoPause
 ```
 
 ### Portable debug build with tests
 
 ```powershell
-.\diffly_build_bootstrapper.ps1 -Target PortableDebug -RunTests
+.\src\diffly_build_bootstrapper.ps1 -Target PortableDebug -RunTests
 ```
 
 ### Reuse an existing installation without npm provisioning
 
 ```powershell
-.\diffly_build_bootstrapper.ps1 -Target Portable -NoInstall -AssumeYes -NoPause
+.\src\diffly_build_bootstrapper.ps1 -Target Portable -NoInstall -AssumeYes -NoPause
 ```
 
 ### Force a clean dependency installation
 
 ```powershell
-.\diffly_build_bootstrapper.ps1 -ForceReinstall
+.\src\diffly_build_bootstrapper.ps1 -ForceReinstall
 ```
 
 The bootstrapper normally reuses a validated dependency installation. Use this option to repair damaged packages or deliberately reinstall the locked dependency tree.
