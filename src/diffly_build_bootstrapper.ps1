@@ -72,19 +72,6 @@ $sourceLock = $null
 $exitCode = 1
 $cancelled = $false
 
-function Get-BootstrapperRoot([string] $ScriptDirectory) {
-    # Recognize the repository layout without treating every folder named src as a checkout.
-    $directory = [IO.DirectoryInfo]::new($ScriptDirectory)
-    if ($directory.Name -ieq 'src' -and $directory.Parent) {
-        $parent = $directory.Parent.FullName
-        if ((Test-Path -LiteralPath (Join-Path $parent 'tests') -PathType Container) -and
-            (Test-Path -LiteralPath (Join-Path $parent 'README.md') -PathType Leaf)) {
-            return $parent
-        }
-    }
-    return $directory.FullName
-}
-
 # Read a complete line so users can edit the choice before pressing Enter.
 function Read-MenuChoice([string] $Prompt, [string[]] $Allowed) {
     while ($true) {
@@ -658,7 +645,7 @@ try {
     if (-not $Target) { $Target = Select-Target }
     if ($Target -eq 'Exit') { $cancelled = $true; exit 0 }
     $standalone = $false
-    $bootstrapRoot = Get-BootstrapperRoot $PSScriptRoot
+    $bootstrapRoot = $PSScriptRoot
     if ($RepoDir) { $RepoDir = Get-FullPath $RepoDir }
     elseif (Test-Source $bootstrapRoot) { $RepoDir = $bootstrapRoot }
     else {

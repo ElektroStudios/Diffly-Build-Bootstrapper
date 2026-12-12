@@ -1,3 +1,9 @@
+# Standalone data beside the script in src/
+/src/diffly/
+/src/diffly-build/
+/src/diffly-toolchain/
+/src/.diffly-clone-*/
+
 # Local source, generated binaries and reusable toolchain cache.
 /diffly/
 /diffly-build/

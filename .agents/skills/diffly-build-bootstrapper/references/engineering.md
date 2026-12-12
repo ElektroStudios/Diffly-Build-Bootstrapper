@@ -55,4 +55,4 @@ Keep bootstrapper reports, backups and private packaging stages outside the upst
 
 ## Repository layout
 
-Keep `src/diffly_build_bootstrapper.ps1` self-contained and keep `tests/` at the repository root. Update README links, test paths and `.sonarcloud.properties` together. Run `tests/Test-Layout.ps1` after layout changes. Preserve the root working directories for full checkouts and the script directory for individual downloads, including standalone folders named `src`. Preserve the release asset filename.
+Keep `src/diffly_build_bootstrapper.ps1` self-contained and keep `tests/` at the repository root. Update README links, test paths and `.sonarcloud.properties` together. Run `tests/Test-Layout.ps1` after layout changes. Anchor standalone paths to the script directory even inside `src/`. Never use the presence of tests or a README to select the parent directory. Preserve explicit overrides and upstream checkout behavior. Preserve the release asset filename.

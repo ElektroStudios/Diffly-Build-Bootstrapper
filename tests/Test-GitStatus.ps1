@@ -9,6 +9,7 @@ try {
     if ($LASTEXITCODE) { throw 'git init failed' }
     Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) '.gitignore') -Destination $root
     $paths = @('diffly/release/app.exe', 'diffly-toolchain/tools', 'diffly-build/checkout-run/build-info.txt', 'commit.txt', 'release notes.md')
+    $paths += @($paths | Where-Object { $_ -match '/' } | ForEach-Object { 'src/' + $_ })
     foreach ($relative in $paths) {
         $path = Join-Path $root $relative
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
@@ -16,9 +17,9 @@ try {
         $match = & $git -C $root check-ignore -v -- $relative
         if ($LASTEXITCODE -or $match -notmatch '^\.gitignore:') { throw "Missing repository exclusion: $relative" }
     }
-    [IO.File]::WriteAllText((Join-Path $root 'user-edit.ps1'),'keep')
+    [IO.File]::WriteAllText((Join-Path $root 'src/user-edit.ps1'),'keep')
     $status = @(& $git -C $root status --porcelain --untracked-files=all)
-    if ($LASTEXITCODE -or $status.Count -ne 2 -or $status -notcontains '?? user-edit.ps1' -or
+    if ($LASTEXITCODE -or $status.Count -ne 2 -or $status -notcontains '?? src/user-edit.ps1' -or
         $status -notcontains '?? .gitignore') { throw "Unexpected Git status: $status" }
     Write-Host 'PASS: ignored local artifacts and visible user edits'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }
