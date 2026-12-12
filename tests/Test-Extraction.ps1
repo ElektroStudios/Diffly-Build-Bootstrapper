@@ -49,6 +49,16 @@ try {
         -not [IO.Directory]::Exists("$stage/empty")) { throw 'Wrong extracted content' }
     Assert-Rejected { Expand-ToolZip $valid $stage } '.'
     if (-not [IO.File]::Exists("$stage/two.txt")) { throw 'Existing staging directory changed' }
+    $deepZip = Join-Path $root 'deep.zip'
+    $deepStage = Join-Path $root 'short'
+    $longName = ('folder/' * 36) + 'file.txt'
+    New-TestZip $deepZip @('first.txt',$longName)
+    Assert-Rejected { Expand-ToolZip $deepZip $deepStage } 'Windows path too long'
+    $deepFinal = Join-Path $root ('a' * 110)
+    $nestedZip = Join-Path $root 'nested.zip'
+    New-TestZip $nestedZip @(('b' * 135) + '.txt')
+    Assert-Rejected { Expand-ToolZip $nestedZip $deepStage -FinalRoot $deepFinal } 'Windows path too long'
+    if (Test-Path -LiteralPath $deepStage) { throw 'Preflight wrote a partial tree' }
     $many = Join-Path $root 'counts.zip'
     New-TestZip $many @(1..1001 | ForEach-Object { "dir$_/" })
     Expand-ToolZip $many (Join-Path $root 'counts')

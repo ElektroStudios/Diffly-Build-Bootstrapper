@@ -141,6 +141,10 @@ Git and Node.js do not need to be manually installed beforehand on a supported e
 
 ## Usage
 
+### Windows path length
+
+Use a short `-BaseDir` for Node.js. Keep the checkout shallow too, since npm creates nested paths inside `node_modules`. Quote paths containing spaces. Temporary folders use compact identifiers. Checked paths must stay below 260 characters for files and 248 for directories. External tools can create additional files.
+
 ### Checkout output and Node.js cache
 
 Existing checkouts use the Electron Builder output declared in `package.json`. The supported directory is `release/`. If the manifest changes, review the path or supply -DistDir.
@@ -151,7 +155,7 @@ The bootstrapper checks the cached Node.js ZIP against its official SHA-256 befo
 
 ### Option 1 — Run the standalone script (recommended)
 
-**Full repository** — Clone or extract this repository to a writable path without spaces, such as `C:\Diffly-Build-Bootstrapper`. Open a 64-bit Windows PowerShell console in the repository root and run
+**Full repository** — Clone or extract this repository to a short writable path, such as `C:\Diffly-Build-Bootstrapper`. Open a 64-bit Windows PowerShell console in the repository root and run
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\src\diffly_build_bootstrapper.ps1"

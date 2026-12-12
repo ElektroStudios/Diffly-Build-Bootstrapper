@@ -73,6 +73,24 @@ $exitCode = 1
 $cancelled = $false
 
 # Read a complete line so users can edit the choice before pressing Enter.
+function Assert-WindowsFilePath([string] $FilePath, [switch] $Directory) {
+    # Count UTF-16 code units before legacy APIs try to normalize the path.
+    $parentLength = [Math]::Max($FilePath.LastIndexOf('/'),$FilePath.LastIndexOf('\'))
+    if ($Directory) { $parentLength = $FilePath.TrimEnd([char[]]'\/').Length }
+    if ($FilePath.Length -ge 260 -or $parentLength -ge 248) {
+        throw "Windows path too long for legacy tools ($($FilePath.Length) characters, directory $parentLength). Use a shorter workspace. Path: $FilePath"
+    }
+}
+
+function New-StagingPath([string] $Parent, [string] $Prefix) {
+    # Keep the entire GUID while reducing its filename representation to 22 characters.
+    $token = [Convert]::ToBase64String([guid]::NewGuid().ToByteArray()).TrimEnd('=').Replace('+','-').Replace('/','_')
+    $candidate = [IO.Path]::Combine($Parent,($Prefix + $token))
+    Assert-WindowsFilePath $candidate -Directory
+    if (Test-Path -LiteralPath $candidate) { throw "Staging path already exists: $candidate" }
+    return $candidate
+}
+
 function Read-MenuChoice([string] $Prompt, [string[]] $Allowed) {
     while ($true) {
         $line = Read-Host $Prompt
@@ -396,7 +414,7 @@ function Find-Node {
 }
 # The caller has verified SHA-256 and owns the staging path. Validate every
 # entry before either extractor runs. Keep the input read-locked across retries.
-function Expand-ToolZip([string] $Archive, [string] $Stage) {
+function Expand-ToolZip([string] $Archive, [string] $Stage, [string] $FinalRoot = '') {
     $ProgressPreference = 'Continue'
     $activity = 'Extracting ' + [IO.Path]::GetFileName($Archive)
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -411,6 +429,11 @@ function Expand-ToolZip([string] $Archive, [string] $Stage) {
         $paths = [Collections.Generic.List[string]]::new($total)
         $separator = [IO.Path]::DirectorySeparatorChar
         $prefix = [IO.Path]::GetFullPath($Stage) + $separator
+        $longestPrefix = $prefix
+        if ($FinalRoot) {
+            $published = [IO.Path]::GetFullPath($FinalRoot) + $separator
+            if ($published.Length -gt $prefix.Length) { $longestPrefix = $published }
+        }
         $attributesAvailable = $null -ne $zip.Entries[0].PSObject.Properties['ExternalAttributes']
         Write-Progress -Id 31 -Activity $activity -Status ('Checking {0:N0} entries' -f $total) -PercentComplete 0
         foreach ($entry in $zip.Entries) {
@@ -421,6 +444,10 @@ function Expand-ToolZip([string] $Archive, [string] $Stage) {
                 ($attributesAvailable -and (($entry.ExternalAttributes -band 0x400) -or
                     (($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000))) {
                 throw "Unsafe ZIP entry: $name"
+            }
+            # Check the deeper tree before writing anything or trying either extractor.
+            if ($longestPrefix.Length + $name.Length -ge 248) {
+                Assert-WindowsFilePath ($longestPrefix + $name) -Directory:$directory
             }
             $path = [IO.Path]::GetFullPath($prefix + $name.Replace([char]'/',$separator))
             if (-not $path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or
@@ -516,7 +543,7 @@ function Get-NodeDistribution([string] $Version) {
         [IO.File]::Move($partial,$archivePath)
     }
     Write-Host 'SHA-256 verified.' -ForegroundColor Green
-    $stage = Join-Path $workDir ('zip-' + $Version)
+    $stage = Join-Path $workDir $Version
     Expand-ToolZip $archivePath $stage
     $extracted = Join-Path $stage $folder
     if ((Capture (Join-Path $extracted 'node.exe') @('--version')) -cne $Version) { throw 'Extracted Node.js version differs from the selected release.' }
@@ -693,7 +720,7 @@ try {
     [IO.Directory]::CreateDirectory($BaseDir) | Out-Null
     [IO.Directory]::CreateDirectory($DistDir) | Out-Null
     $cacheLock = [IO.File]::Open((Join-Path $BaseDir '.bootstrapper.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
-    $workDir = Join-Path $BaseDir ('_build_'+[guid]::NewGuid().ToString('N'))
+    $workDir = New-StagingPath $BaseDir '_build_'
     New-Item -ItemType Directory -Path $workDir | Out-Null
     # Lock by canonical source path, independent of the selected cache directory.
     $lockDir = Join-Path $env:LOCALAPPDATA 'Diffly-Build-Bootstrapper\locks'
@@ -706,7 +733,7 @@ try {
         $git = Ensure-Git
         if (-not (Test-Path -LiteralPath $RepoDir)) {
             Step 'Cloning official Diffly main branch'
-            $cloneStage = Join-Path (Split-Path -Parent $RepoDir) ('.diffly-clone-'+[guid]::NewGuid().ToString('N'))
+            $cloneStage = New-StagingPath (Split-Path -Parent $RepoDir) '.diffly-clone-'
             Run $git @('clone','--branch','main','--recurse-submodules','--',$sourceUrl,$cloneStage)
             Assert-Standalone $git $cloneStage
             Move-Item -LiteralPath $cloneStage -Destination $RepoDir
@@ -946,7 +973,7 @@ console.log(`Node.js ${process.versions.node}, npm ${npmVersion}: requirements s
         Step 'Packaging local Windows distribution'
         Assert-SafeDirectory $stageParent
         [void][IO.Directory]::CreateDirectory($stageParent)
-        $newStage = Join-Path $stageParent ('_package_'+[guid]::NewGuid().ToString('N'))
+        $newStage = New-StagingPath $stageParent '_package_'
         New-Item -ItemType Directory -Path $newStage -ErrorAction Stop | Out-Null
         $publishStage = $newStage
         $builderArgs = @($builder,'--win')

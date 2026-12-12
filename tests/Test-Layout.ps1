@@ -30,3 +30,21 @@ try {
 if ((Get-Content -LiteralPath (Join-Path $project '.sonarcloud.properties')) -cnotcontains 'sonar.inclusions=src/diffly_build_bootstrapper.ps1') { throw 'SonarCloud target mismatch' }
 if (Test-Path -LiteralPath (Join-Path $project 'diffly_build_bootstrapper.ps1')) { throw 'Obsolete root entry point' }
 Write-Host 'PASS: repository layout, standalone paths and SonarCloud scope'
+
+foreach ($fn in $ast.EndBlock.Statements) {
+    if ($fn -is [Management.Automation.Language.FunctionDefinitionAst] -and
+        $fn.Name -in @('New-StagingPath','Assert-WindowsFilePath')) {
+        . ([scriptblock]::Create($fn.Extent.Text))
+    }
+}
+$parentPath = [IO.Path]::Combine([IO.Path]::GetTempPath(),'Nueva carpeta')
+$first = New-StagingPath $parentPath '.stage-'
+$second = New-StagingPath $parentPath '.stage-'
+if ($first -eq $second -or [IO.Path]::GetDirectoryName($first) -ne $parentPath -or
+    [IO.Path]::GetFileName($first) -cnotmatch '^\.stage-[A-Za-z0-9_-]{22}$') { throw 'Invalid temporary path' }
+$boundary = 'C:\' + ('a' * 120) + '\' + ('b' * 123)
+Assert-WindowsFilePath ($boundary + '\12345678901')
+foreach ($bad in @(($boundary + '\123456789012'),($boundary + 'c\x'))) {
+    try { Assert-WindowsFilePath $bad; throw 'Long path accepted' }
+    catch { if ($_.Exception.Message -notmatch 'Windows path too long') { throw } }
+}
