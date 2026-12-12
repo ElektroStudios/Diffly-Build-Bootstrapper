@@ -139,28 +139,6 @@ function Find-Exe([string] $Name) {
     if ($null -ne $cmd) { return $cmd.Source }
     return ''
 }
-function Refresh-Path {
-    $parts = @($env:Path, [Environment]::GetEnvironmentVariable('Path','Machine'), [Environment]::GetEnvironmentVariable('Path','User'))
-    $env:Path = (($parts -join ';') -split ';' | Where-Object { $_ } | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) } | Select-Object -Unique) -join ';'
-}
-function Find-WorkingWinGet {
-    $candidates = @(Get-Command 'winget.exe' -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
-    $candidates += (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe')
-    foreach ($exe in ($candidates | Where-Object { $_ } | Select-Object -Unique)) {
-        try {
-            if ((Capture $exe @('--version')) -match '(?m)^v?\d+\.\d+') { return $exe }
-        } catch { Write-Verbose $_.Exception.Message }
-    }
-    return ''
-}
-function Register-AppInstaller {
-    $cmd = Get-Command Add-AppxPackage -ErrorAction SilentlyContinue
-    if ($null -ne $cmd -and $cmd.Parameters.ContainsKey('RegisterByFamilyName')) {
-        try {
-            Add-AppxPackage -RegisterByFamilyName -MainPackage 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe' -ErrorAction Stop | Out-Null
-        } catch { Write-Verbose $_.Exception.Message }
-    }
-}
 function Quote-NativeArgument([string]$Value) {
     # Windows CommandLineToArgvW/CRT-compatible quoting, including trailing backslashes.
     if ($Value.Length -gt 0 -and $Value -notmatch '[\s"]') { return $Value }
@@ -280,66 +258,103 @@ function Receive-DownloadFile([string]$Uri,[string]$Path,[int]$TimeoutSec=900) {
     if (-not [IO.File]::Exists($Path) -or (Get-Item -LiteralPath $Path -Force).Length -le 0) { throw 'Download did not produce a nonempty file.' }
 }
 
-function Ensure-WinGet {
-    $ProgressPreference = 'SilentlyContinue'
-    Refresh-Path
-    $exe = Find-WorkingWinGet
-    if ($exe) { return $exe }
-    if ($NoInstall) { throw 'WinGet is unavailable; installation is disabled by -NoInstall.' }
-    if ([Environment]::OSVersion.Version.Build -lt 17763) { throw 'WinGet requires a supported Windows release (Windows 10 1809 or later).' }
-    Step 'Checking App Installer registration'
-    Register-AppInstaller
-    Refresh-Path
-    $exe = Find-WorkingWinGet
-    if ($exe) { return $exe }
-    Step 'Bootstrapping WinGet using Microsoft.WinGet.Client'
-    $module = Get-Module -ListAvailable -Name Microsoft.WinGet.Client | Sort-Object Version -Descending | Select-Object -First 1
-    if ($null -eq $module) {
-        $gallery = Get-PSRepository -Name PSGallery -ErrorAction Stop
-        if ($gallery.SourceLocation.TrimEnd('/') -notin @('https://www.powershellgallery.com/api/v2','https://powershellgallery.com/api/v2')) {
-            throw 'PSGallery does not point to the official PowerShell Gallery.'
+function Assert-PortableDirectory([string] $Directory) {
+    $item = [IO.DirectoryInfo]::new($Directory)
+    while ($null -ne $item) {
+        if ((Test-Path -LiteralPath $item.FullName) -and
+            (-not $item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            throw "Unsafe tool directory: $($item.FullName)"
         }
-        $provider = Get-PackageProvider -Name NuGet -ListAvailable -ErrorAction SilentlyContinue | Where-Object { $_.Version -ge [version]'2.8.5.201' } | Select-Object -First 1
-        if ($null -eq $provider) { Install-PackageProvider -Name NuGet -MinimumVersion '2.8.5.201' -Scope CurrentUser -Force | Out-Null }
-        Install-Module -Name Microsoft.WinGet.Client -Repository PSGallery -Scope CurrentUser -Force -Confirm:$false
-        $module = Get-Module -ListAvailable -Name Microsoft.WinGet.Client | Sort-Object Version -Descending | Select-Object -First 1
+        $item = $item.Parent
     }
-    if ($null -eq $module) { throw 'Microsoft.WinGet.Client could not be located.' }
-    Import-Module $module.Path -ErrorAction Stop
-    $repair = Get-Command 'Microsoft.WinGet.Client\Repair-WinGetPackageManager' -ErrorAction Stop
-    if (-not $repair.Parameters.ContainsKey('Latest')) { throw 'Microsoft.WinGet.Client does not support -Latest; update the module and retry.' }
-    & $repair -Latest -ErrorAction Stop | Out-Host
-    Refresh-Path
-    $exe = Find-WorkingWinGet
-    if (-not $exe) { Register-AppInstaller; Refresh-Path; $exe = Find-WorkingWinGet }
-    if (-not $exe) { throw 'WinGet is still unavailable. Check App Installer, AppX deployment, network and Windows policies.' }
+}
+
+function Test-PortableTool([string] $Exe, [string] $VersionPattern) {
+    if (-not [IO.File]::Exists($Exe)) { return $false }
+    Assert-PortableDirectory ([IO.Path]::GetDirectoryName($Exe))
+    if ([IO.File]::GetAttributes($Exe) -band [IO.FileAttributes]::ReparsePoint) { throw "Linked executable: $Exe" }
+    return ((Capture $Exe @('--version')) -match $VersionPattern)
+}
+
+function Get-PortableTool([string] $Root, [string] $Name, [string] $Repository,
+                          [string] $AssetPattern, [string] $RelativeExe, [string] $VersionPattern) {
+    $destination = Join-Path $Root $Name
+    $exe = Join-Path $destination $RelativeExe
+    Assert-PortableDirectory $destination
+    if (Test-Path -LiteralPath $destination) {
+        if (Test-PortableTool $exe $VersionPattern) { return $exe }
+        throw "Incomplete $Name cache. Inspect or move it aside: $destination"
+    }
+    if ($NoInstall) { throw "$Name unavailable (-NoInstall)." }
+    Step "Resolving portable $Name for Windows x64"
+    $ProgressPreference = 'SilentlyContinue'
+    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases/latest" -UseBasicParsing -TimeoutSec 60 -Headers @{ 'User-Agent' = 'Windows-Build-Bootstrapper' }
+    $assets = @($release.assets | Where-Object { $_.name -cmatch $AssetPattern })
+    if ($release.draft -or $release.prerelease -or $assets.Count -ne 1) { throw "Expected one stable $Name x64 ZIP." }
+    $asset = $assets[0]
+    $tag = $release.tag_name
+    $url = "https://github.com/$Repository/releases/download/$tag/$($asset.name)"
+    if ($tag -cnotmatch '^v?[0-9][0-9A-Za-z.-]*$' -or $asset.browser_download_url -cne $url -or
+        -not $asset.PSObject.Properties['digest'] -or $asset.digest -notmatch '^sha256:([a-f0-9]{64})$') {
+        throw "Missing or invalid official $Name release URL or SHA-256."
+    }
+    $hash = $Matches[1]
+    $downloads = Join-Path $Root 'downloads'
+    Assert-PortableDirectory $downloads
+    $archive = Join-Path $downloads "$Name-$hash.zip"
+    Assert-WindowsFilePath $archive
+    [void][IO.Directory]::CreateDirectory($downloads)
+    if (-not (Test-Path -LiteralPath $archive)) {
+        $partial = (New-StagingPath $downloads '.dl-') + '.part'
+        try {
+            Write-Host "Downloading: $url"
+            Receive-DownloadFile -Uri $url -Path $partial
+            if ((Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash -ine $hash) { throw "$Name SHA-256 mismatch." }
+            [IO.File]::Move($partial,$archive)
+        } finally {
+            if ([IO.File]::Exists($partial)) { [IO.File]::Delete($partial) }
+        }
+    } elseif (([IO.File]::GetAttributes($archive) -band [IO.FileAttributes]::ReparsePoint) -or
+              (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $hash) {
+        throw "Unsafe or corrupt cached ZIP: $archive"
+    }
+    $stage = New-StagingPath $Root '.kit-'
+    try {
+        Expand-ToolZip $archive $stage -FinalRoot $destination
+        if (-not (Test-PortableTool (Join-Path $stage $RelativeExe) $VersionPattern)) { throw "Invalid portable $Name executable." }
+        [IO.Directory]::Move($stage,$destination)
+    } finally {
+        if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage,$true) }
+    }
+    if (-not (Test-PortableTool $exe $VersionPattern)) { throw "$Name failed validation at $exe" }
     return $exe
 }
-function Install-WinGetPackage([string] $Id) {
-    if ($NoInstall) { throw "Missing prerequisite: $Id. Installation disabled by -NoInstall." }
-    $exe = Ensure-WinGet
-    Step "Installing $Id"
-    $arguments = @('install','--id',$Id,'--exact','--source','winget','--architecture','x64','--silent','--disable-interactivity','--accept-package-agreements','--accept-source-agreements','--no-upgrade')
-    $process = Start-Process -FilePath $exe -ArgumentList $arguments -NoNewWindow -Wait -PassThru
-    if ($process.ExitCode -notin @(0,-1978335135)) { throw "WinGet failed for $Id ($($process.ExitCode))." }
-    Refresh-Path
-}
+
 function Find-Git {
-    foreach ($candidate in @((Find-Exe 'git.exe'), (Join-Path $env:ProgramFiles 'Git\cmd\git.exe'), (Join-Path $env:LOCALAPPDATA 'Programs\Git\cmd\git.exe'))) {
-        if ($candidate) {
-            try { if ((Capture $candidate @('--version')) -match '^git version ') { return $candidate } }
+    $candidates = @(Get-Command 'git.exe' -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
+    foreach ($root in @($env:ProgramFiles,$env:LOCALAPPDATA)) {
+        if ($root) { $candidates += Join-Path $root 'Git/cmd/git.exe'; $candidates += Join-Path $root 'Programs/Git/cmd/git.exe' }
+    }
+    foreach ($candidate in ($candidates | Select-Object -Unique)) {
+        if ([IO.File]::Exists($candidate)) {
+            try { if ((Capture $candidate @('--version')) -match '^git version \d+\.') { return $candidate } }
             catch { Write-Verbose $_.Exception.Message }
         }
     }
     return ''
 }
-function Ensure-Git {
-    Refresh-Path
+
+function Ensure-Git([string] $Root) {
     $exe = Find-Git
-    if (-not $exe) { Install-WinGetPackage 'Git.Git'; $exe = Find-Git }
-    if (-not $exe) { throw 'Git was not found or cannot run after provisioning.' }
+    if (-not $exe) {
+        $exe = Get-PortableTool $Root 'MinGit' 'git-for-windows/git' '^MinGit-[0-9]+(?:\.[0-9]+)+-64-bit\.zip$' 'cmd/git.exe' '^git version \d+\.'
+    }
+    # Expose Git to subprocesses only. The outer finally restores PATH.
+    $env:Path = [IO.Path]::GetDirectoryName($exe) + [IO.Path]::PathSeparator + $env:Path
+    Write-Host "Git: $exe"
     return $exe
 }
+
 function Test-Source([string] $Path) {
     foreach ($relative in @('package.json','package-lock.json','electron.vite.config.ts','src-electron\main.ts','src','build\icons\icon.ico')) {
         if (-not (Test-Path -LiteralPath (Join-Path $Path $relative))) { return $false }
@@ -730,7 +745,7 @@ try {
     $sourceLock = [IO.File]::Open((Join-Path $lockDir "$sourceKey.lock"),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     $git = ''
     if ($standalone) {
-        $git = Ensure-Git
+        $git = Ensure-Git $BaseDir
         if (-not (Test-Path -LiteralPath $RepoDir)) {
             Step 'Cloning official Diffly main branch'
             $cloneStage = New-StagingPath (Split-Path -Parent $RepoDir) '.diffly-clone-'

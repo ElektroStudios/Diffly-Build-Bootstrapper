@@ -60,8 +60,7 @@ Type the option number and press **Enter**. You can edit your choice before subm
 
 | Dependency | Resolution |
 | --- | --- |
-| Git | Reuses a working installation or installs `Git.Git` using WinGet when standalone source acquisition requires it. |
-| WinGet | Used only for missing Git; attempts App Installer registration and the official Microsoft.WinGet.Client module if needed. |
+| Git | Reuses working Git or caches verified [MinGit](https://github.com/git-for-windows/git/releases) in the toolchain directory when required. |
 | Node.js | Reads the literal Node.js version selector from upstream CI and release workflows. Reuses compatible x64 installations or cached distributions; otherwise retrieves a versioned Windows x64 ZIP from nodejs.org and verifies its published SHA-256 before extraction. |
 | npm | Uses the npm bundled with the selected Node.js distribution. Checks Node.js and npm engine constraints in the source manifest and platform-applicable lockfile entries using npm's bundled semver implementation. |
 | Electron, Electron Vite, Electron Builder and other npm packages | Reuses validated installed dependencies or installs them with `npm ci` using the exact upstream lockfile and cached downloads. If the Electron executable is missing, runs the locked Electron package's installer without unnecessarily reinstalling the npm dependency tree, unless `-NoInstall` is specified. |
@@ -134,12 +133,16 @@ Do not confuse npm's hidden lockfile with the upstream `package-lock.json` at th
 
 - 64-bit Windows 10 or Windows 11 on x64, with Windows PowerShell 5.1. Upstream Node.js and Electron releases must support the host OS.
 - A writable source, cache and output location. Short local paths are recommended.
-- Internet access for the initial source checkout, missing dependencies and packaging assets. WinGet provisioning requires a supported Windows installation with functional AppX/MSIX deployment, applicable network access and permissions. Elevation may be necessary for the Git installer.
+- Internet access for the initial source checkout, missing dependencies and packaging assets.
 - Sufficient free disk space for the source, npm dependency tree, reusable caches and build artifacts.
 
 Git and Node.js do not need to be manually installed beforehand on a supported environment. No separate installation of PowerShell 7 or NSIS is required by the current build configuration.
 
 ## Usage
+
+### Portable dependencies
+
+The first MinGit download uses the latest stable x64 ZIP and its SHA-256 from the official GitHub release. Later runs use the local executable without a release lookup. `-NoInstall` allows existing tools only. The bootstrapper does not require WinGet.
 
 ### Windows path length
 
@@ -264,7 +267,7 @@ These files are for contributors and AI agents only. They are not required to ru
 - **Packaging:** The bootstrapper does not sign releases or publish them to GitHub. It preserves the upstream app configuration, including its updater; executing the resulting app may contact upstream services.
 - **Validation:** Tested on Windows x64, covering dependency provisioning and reuse, application compilation and distribution packaging. The bootstrapper validates the recorded dependency state, locked package versions, optional package presence and executable entry points. Generated executables are checked for presence and basic executable headers (MZ), and their SHA-256 checksums are recorded in `build-info.txt`. Dependency reuse checks package metadata rather than rehashing every installed file; use `-ForceReinstall` to repair suspected dependency corruption.
 - **Network access:** Electron Builder can retrieve additional helper assets even with `-NoInstall`; missing or damaged caches may require normal online provisioning. Third-party fallback mirrors are not automatically enabled by the bootstrapper.
-- **Windows support:** Stripped-down Windows or Windows Server Core installations may not support WinGet or Electron. The first run may require network access, sufficient privileges or a working Git installation.
+- **Windows support:** Stripped-down Windows or Windows Server Core installations may not support Electron.
 
 Further testing and contributions are welcome.
 

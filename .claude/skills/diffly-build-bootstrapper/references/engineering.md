@@ -62,3 +62,7 @@ Keep `src/diffly_build_bootstrapper.ps1` self-contained and keep `tests/` at the
 Shorten Node.js extraction, clone and packaging paths. Check every ZIP entry before creating the extraction directory. Use a short `-BaseDir` for Node.js. Keep the checkout shallow too, since npm creates nested paths inside `node_modules`. Quote paths containing spaces. Exercise `tests/Test-Layout.ps1` at the 259/260 file and 247/248 directory boundaries. Keep staging under the selected parent and preserve the complete random GUID in its compact representation.
 
 Run `tests/Test-Extraction.ps1` and reject excessive paths before writing any entry. Never retry a path violation with `Expand-Archive`.
+
+## Portable dependency regression checks
+
+Reuse an existing Git executable or a validated MinGit cache. Download the official Git for Windows x64 MinGit ZIP only when needed. Require the GitHub release SHA-256 before extraction and restore the process PATH on exit. Existing local sources can still build without acquiring Git. Run `tests/Test-PortableGit.ps1` offline.
