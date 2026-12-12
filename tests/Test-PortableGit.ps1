@@ -13,7 +13,7 @@ function Assert-Rejected([scriptblock]$Action,[string]$Pattern) {
     try { & $Action } catch { if ($_.Exception.Message -match $Pattern) { return }; throw }
     throw "Expected an error matching $Pattern"
 }
-if ($ast.Extent.Text -match "['\x22]Git\.Git['\x22]") { throw 'Git must not be installed via WinGet' }
+if ((Get-Command Ensure-Git).Definition -notmatch 'Test-ToolUnavailable') { throw 'Missing Git fallback guard' }
 $dir = Join-Path ([IO.Path]::GetTempPath()) ('Git test ' + [guid]::NewGuid().ToString('N'))
 $script:localGit = ''
 $script:queries = 0

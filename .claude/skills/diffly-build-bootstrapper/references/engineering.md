@@ -29,7 +29,7 @@ Keep `Expand-ToolZip` self-contained. Verify SHA-256 first, validate paths befor
 
 Use `Receive-DownloadFile` for direct HTTPS transfers. Prefer System32 `curl.exe`. Only unelevated processes may search PATH if that copy is missing. Keep `--disable` first, disable globbing, restrict curl redirects to HTTPS and pass the output leaf in its parent working directory. Keep the native meter attached to the console. Limit curl to two transient retries and detect stalls without imposing a short deadline on large files. Report nonzero exit codes without switching transports.
 
-When curl is unavailable, try foreground BITS for public files. Poll real byte counts, bound inactivity and clean up only the owned job. Propagate cancellation. If BITS is missing or fails, remove any owned partial file before using `Invoke-WebRequest -UseBasicParsing` with local progress suppression. Keep metadata parsing separate. Never change profiles, bypass integrity checks, replace existing caches or intercept package manager downloads.
+When curl is unavailable or reports a recoverable transfer error, try foreground BITS for public files. Poll real byte counts, bound inactivity and clean up only the owned job. Propagate cancellation. If BITS is missing or fails, remove any owned partial file before using `Invoke-WebRequest -UseBasicParsing` with local progress suppression. Keep metadata parsing separate. Never change profiles, bypass integrity checks, replace existing caches or intercept package manager downloads.
 
 Run `tests/Test-Downloads.ps1` for offline dispatch and cancellation checks. On Windows PowerShell 5.1, also exercise real curl, BITS and web transfers, a stalled connection, Ctrl+C, corrupt files and cache reuse.
 
@@ -59,10 +59,14 @@ Keep `src/diffly_build_bootstrapper.ps1` self-contained and keep `tests/` at the
 
 ## Windows path regression checks
 
-Shorten Node.js extraction, clone and packaging paths. Check every ZIP entry before creating the extraction directory. Use a short `-BaseDir` for Node.js. Keep the checkout shallow too, since npm creates nested paths inside `node_modules`. Quote paths containing spaces. Exercise `tests/Test-Layout.ps1` at the 259/260 file and 247/248 directory boundaries. Keep staging under the selected parent and preserve the complete random GUID in its compact representation.
+Shorten Node.js extraction, clone and packaging paths. Check every ZIP entry before creating the extraction directory. Use a short `-BaseDir` for Node.js. Keep the checkout shallow too, since npm creates nested paths inside `node_modules`. Quote paths containing spaces. Exercise `tests/Test-Layout.ps1` at the 259/260 file and 247/248 directory boundaries. Keep staging under the selected parent and use a 12-digit random hexadecimal suffix with collision checks.
 
 Run `tests/Test-Extraction.ps1` and reject excessive paths before writing any entry. Never retry a path violation with `Expand-Archive`.
 
 ## Portable dependency regression checks
 
-Reuse an existing Git executable or a validated MinGit cache. Download the official Git for Windows x64 MinGit ZIP only when needed. Require the GitHub release SHA-256 before extraction and restore the process PATH on exit. Existing local sources can still build without acquiring Git. Run `tests/Test-PortableGit.ps1` offline.
+Reuse an existing Git executable or a validated MinGit cache. Download the official Git for Windows x64 MinGit ZIP only when needed. Require the full release or Scoop Main SHA-256 before extraction and restore the process PATH on exit. Existing local sources can still build without acquiring Git. Run `tests/Test-PortableGit.ps1` offline.
+
+## Compact paths and cache reuse
+
+New cache names for MinGit archives use 16 hexadecimal digits of the digest. The bootstrapper checks the full digest and can reuse existing files with longer names. Run `tests/Test-Layout.ps1` for legacy cache reuse and path limits. Build paths remain in the selected checkout and toolchain directories.

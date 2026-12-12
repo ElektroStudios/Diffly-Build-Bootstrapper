@@ -41,10 +41,31 @@ $parentPath = [IO.Path]::Combine([IO.Path]::GetTempPath(),'Nueva carpeta')
 $first = New-StagingPath $parentPath '.stage-'
 $second = New-StagingPath $parentPath '.stage-'
 if ($first -eq $second -or [IO.Path]::GetDirectoryName($first) -ne $parentPath -or
-    [IO.Path]::GetFileName($first) -cnotmatch '^\.stage-[A-Za-z0-9_-]{22}$') { throw 'Invalid temporary path' }
+    [IO.Path]::GetFileName($first) -cnotmatch '^\.stage-[0-9a-f]{12}$') { throw 'Invalid temporary path' }
 $boundary = 'C:\' + ('a' * 120) + '\' + ('b' * 123)
 Assert-WindowsFilePath ($boundary + '\12345678901')
 foreach ($bad in @(($boundary + '\123456789012'),($boundary + 'c\x'))) {
     try { Assert-WindowsFilePath $bad; throw 'Long path accepted' }
     catch { if ($_.Exception.Message -notmatch 'Windows path too long') { throw } }
 }
+
+# Check the actual cache selector and legacy reuse without any network calls.
+foreach ($fn in $ast.EndBlock.Statements) {
+    if ($fn -is [Management.Automation.Language.FunctionDefinitionAst] -and
+        $fn.Name -in @('Get-CompactCacheFile')) {
+        . ([scriptblock]::Create($fn.Extent.Text))
+    }
+}
+$fixtureRoot = Join-Path ([IO.Path]::GetTempPath()) ('kit(2)-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+[void][IO.Directory]::CreateDirectory($fixtureRoot)
+try {
+    foreach ($size in 40,64,128) {
+        $digest = 'a' * $size
+        $legacy = Join-Path $fixtureRoot "$digest.zip"
+        $short = Get-CompactCacheFile $fixtureRoot $digest '.zip'
+        if ([IO.Path]::GetFileName($short) -cne 'aaaaaaaaaaaaaaaa.zip') { throw 'Long cache key' }
+        [IO.File]::WriteAllText($legacy,'fixture')
+        if ((Get-CompactCacheFile $fixtureRoot $digest '.zip') -ne $legacy) { throw 'Lost existing archive' }
+        [IO.File]::Delete($legacy)
+    }
+} finally { [IO.Directory]::Delete($fixtureRoot,$true) }

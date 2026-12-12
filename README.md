@@ -10,6 +10,16 @@ You can download and run the script on its own: it automatically clones the offi
 
 It complements the official build commands defined in [`package.json`](https://github.com/svenbuild/diffly/blob/main/package.json) and follows the Windows build and packaging configuration used by the upstream [CI](https://github.com/svenbuild/diffly/blob/main/.github/workflows/ci.yml) and [release](https://github.com/svenbuild/diffly/blob/main/.github/workflows/release.yml) workflows.
 
+## Dependency recovery
+
+Public file transfers can switch from `curl.exe` to foreground BITS and then `Invoke-WebRequest` on recoverable network or HTTP errors. Cancellation and failed integrity checks do not authorize installation.
+
+Reuse working Git or cached MinGit first. If the GitHub API is unavailable, read MinGit metadata from Scoop Main and verify the official GitHub archive. If portable acquisition is unavailable, install Git for Windows via WinGet.
+
+The Git fallback applies only when source acquisition needs Git. Node.js selection still follows the upstream workflow and engine constraints.
+
+When a package requires WinGet, the script checks the client, tries to register App Installer, then uses `Microsoft.WinGet.Client` to install or repair WinGet and verifies it again. This may install the NuGet provider and the module from PowerShell Gallery for the current user. `-NoInstall` blocks these changes. Windows policies or missing AppX components can prevent setup.
+
 ## Motivation
 
 I wanted to build Diffly from the latest commits without having to wait for another official release or remember the environment setup and packaging commands every time.
@@ -142,9 +152,13 @@ Git and Node.js do not need to be manually installed beforehand on a supported e
 
 ### Portable dependencies
 
-The first MinGit download uses the latest stable x64 ZIP and its SHA-256 from the official GitHub release. Later runs use the local executable without a release lookup. `-NoInstall` allows existing tools only. The bootstrapper does not require WinGet.
+The first MinGit download uses the latest stable x64 ZIP and verifies its SHA-256 using the official GitHub release or Scoop Main metadata. Later runs use the local executable without a release lookup. `-NoInstall` allows existing tools only. Portable acquisition does not require WinGet.
 
 ### Windows path length
+
+New cache names for MinGit archives use 16 hexadecimal digits of the digest. The bootstrapper checks the full digest and can reuse existing files with longer names.
+
+Build paths remain in the selected checkout and toolchain directories.
 
 Use a short `-BaseDir` for Node.js. Keep the checkout shallow too, since npm creates nested paths inside `node_modules`. Quote paths containing spaces. Temporary folders use compact identifiers. Checked paths must stay below 260 characters for files and 248 for directories. External tools can create additional files.
 
