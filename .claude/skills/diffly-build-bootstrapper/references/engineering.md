@@ -70,3 +70,7 @@ Reuse an existing Git executable or a validated MinGit cache. Download the offic
 ## Compact paths and cache reuse
 
 New cache names for MinGit archives use 16 hexadecimal digits of the digest. The bootstrapper checks the full digest and can reuse existing files with longer names. Run `tests/Test-Layout.ps1` for legacy cache reuse and path limits. Build paths remain in the selected checkout and toolchain directories.
+
+## Electron Builder intermediates
+
+Allow Electron Builder to finish packaging before removing `win-unpacked` from the owned stage for Portable, PortableDebug, Installer and Both. Filter before either publication path. Preserve installer update metadata. Never clean the user's release directory. Scope the temporary Node preload to the build process tree, intercept title writes only for npm/npx and restore NODE_OPTIONS and the host title on exit.

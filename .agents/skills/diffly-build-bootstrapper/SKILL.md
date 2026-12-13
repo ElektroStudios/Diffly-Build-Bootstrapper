@@ -32,3 +32,7 @@ Use the same timestamp for checkout history. Keep upstream artifacts in the nati
 
 Keep each script self-contained. Run `tests/Test-Consistency.ps1` locally and add `-CompareSiblings` when all six projects share a parent. Update matching functions and their callers together. Use `.staging-` for publication, `.work-` for source snapshots, `.kit-` for extracted tools and `.dl-*.part` for transfers. Keep temporary names private. Clean up only owned paths and never follow directory links.
 Lock the toolchain and source before modifying them. Validate a new checkout under `.clone-` before moving it into place. Only update a clean checkout by fast-forward.
+
+## Diffly publication and console
+
+Run `tests/Test-DifflyPackaging.ps1` for all five targets. Preserve the console title across direct and nested npm calls. Publish `win-unpacked` only for Unpacked. Keep previous outputs untouched.

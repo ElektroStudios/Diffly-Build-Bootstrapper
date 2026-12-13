@@ -61,6 +61,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $sourceUrl = 'https://github.com/svenbuild/diffly.git'
+$originalTitle = $null
+try { $originalTitle = $Host.UI.RawUI.WindowTitle } catch { Write-Verbose 'Console title unavailable.' }
 $originalTls = [Net.ServicePointManager]::SecurityProtocol
 $environmentNames = @('Path','NODE_OPTIONS','NODE_PATH','NODE_ENV','NPM_CONFIG_CACHE','NPM_CONFIG_PRODUCTION','NPM_CONFIG_OMIT','NPM_CONFIG_OFFLINE','ELECTRON_CACHE','ELECTRON_BUILDER_CACHE','CSC_IDENTITY_AUTO_DISCOVERY','GH_TOKEN','GITHUB_TOKEN','ELECTRON_SKIP_BINARY_DOWNLOAD','ELECTRON_MIRROR','ELECTRON_BUILDER_BINARIES_MIRROR')
 $originalEnvironment = @{}
@@ -924,6 +926,40 @@ function Resolve-BuildOutput([string] $SourceRoot, [string] $Parent, [bool] $Sta
     return [pscustomobject]@{ InCheckout=$true; History=(Join-Path $Parent 'diffly-build'); Path=(Join-Path $SourceRoot 'release') }
 }
 
+function Set-NpmTitleGuard([string] $Directory) {
+    # npm sets process.title even on --version. Nested npm commands inherit NODE_OPTIONS.
+    $guard = Join-Path $Directory 'npm-title.cjs'
+    Assert-WindowsFilePath $guard
+    $source = @'
+const entry = require('node:path').basename(process.argv[1] || '');
+if (/^(?:npm|npx)(?:-cli)?(?:\.js)?$/i.test(entry)) {
+  // Retain npm's JS title without forwarding assignments to the console.
+  let title = process.title;
+  Object.defineProperty(process, 'title', {
+    configurable: true,
+    enumerable: true,
+    get() { return title; },
+    set(value) { title = String(value); }
+  });
+}
+'@
+    [IO.File]::WriteAllText($guard,$source,[Text.UTF8Encoding]::new($false))
+    $env:NODE_OPTIONS = '--require="' + $guard.Replace('\','/') + '"'
+}
+
+function Complete-DifflyStage([string] $Stage, [string] $Target) {
+    # Electron Builder needs win-unpacked to assemble EXEs. Only option 5 publishes it.
+    if ($Target -eq 'Unpacked') { return }
+    if ($Target -notin @('Portable','PortableDebug','Installer','Both')) { throw "Unknown target: $Target" }
+    if ([IO.Path]::GetFileName($Stage) -cnotmatch '^\.staging-[0-9a-f]{12}$') { throw 'Expected a private build stage.' }
+    Assert-SafeDirectory $Stage
+    $unpacked = Join-Path $Stage 'win-unpacked'
+    if (Test-Path -LiteralPath $unpacked) {
+        Remove-OwnedTree $unpacked
+        if (Test-Path -LiteralPath $unpacked) { throw 'Could not remove the intermediate win-unpacked directory.' }
+    }
+}
+
 # Only move validated, staged artifacts. Never clean the checkout's output
 # directory. Preserve colliding names and roll the batch back on failure.
 function Publish-CheckoutFiles([string] $Stage, [string] $Directory) {
@@ -1210,6 +1246,7 @@ console.log(`Node.js ${process.versions.node}, npm ${npmVersion}: requirements s
 '@ | Set-Content -LiteralPath $checker -Encoding UTF8
     # Node's CommonJS loader accepts a UTF-8 BOM.
     foreach ($name in @('NODE_OPTIONS','NODE_PATH','NODE_ENV','NPM_CONFIG_PRODUCTION','NPM_CONFIG_OMIT','NPM_CONFIG_OFFLINE','GH_TOKEN','GITHUB_TOKEN','ELECTRON_SKIP_BINARY_DOWNLOAD','ELECTRON_MIRROR','ELECTRON_BUILDER_BINARIES_MIRROR')) { [Environment]::SetEnvironmentVariable($name,$null,'Process') }
+    Set-NpmTitleGuard $workDir
     $nodeHome = Find-Node
     if (-not $nodeHome) { $nodeHome = Install-Node }
     $node = Join-Path $nodeHome 'node.exe'
@@ -1310,6 +1347,7 @@ console.log(`Node.js ${process.versions.node}, npm ${npmVersion}: requirements s
     $commit = 'Unavailable (non-Git source)'
     if ($git -and (Test-Path -LiteralPath (Join-Path $RepoDir '.git'))) { $commit = Capture $git @('-C',$RepoDir,'rev-parse','HEAD') }
     $nodeVersion = Capture $node @('--version')
+    Complete-DifflyStage $publishStage $Target
     $npmVersion = Capture $node @($npm,'--version')
     $manifest = @("Diffly: $($package.version)","Source: $RepoDir","Git commit: $commit","Target: $Target","Architecture: x64","Node.js: $nodeVersion","npm: $npmVersion","package-lock.json SHA-256: $lockHash")
     foreach ($artifact in $artifacts) { $manifest += "$($artifact.Name) SHA-256: $((Get-FileHash -LiteralPath $artifact.FullName -Algorithm SHA256).Hash)" }
@@ -1329,6 +1367,11 @@ console.log(`Node.js ${process.versions.node}, npm ${npmVersion}: requirements s
 } catch {
     Write-BuildFailure $_
 } finally {
+    if ($null -ne $originalTitle) {
+        try {
+            if ($Host.UI.RawUI.WindowTitle -cne $originalTitle) { $Host.UI.RawUI.WindowTitle = $originalTitle }
+        } catch { Write-Verbose 'Console title restoration unavailable.' }
+    }
     foreach ($temporary in @($publishStage,$workDir)) { Clear-BuildTemporaryPath $temporary }
     if ($null -ne $sourceLock) { $sourceLock.Dispose() }
     if ($null -ne $cacheLock) { $cacheLock.Dispose() }

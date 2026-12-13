@@ -84,7 +84,8 @@ The current upstream selects Node.js 22.x, with a minimum of 22.12.0 imposed by 
 - Invokes the locked local Electron Builder CLI with the upstream Windows packaging configuration and `--publish never`.
 - Preserves the upstream packaging hooks and does not invoke its release-cleanup script.
 - In standalone mode or with `-DistDir`, publishes a new timestamped output directory only after checking the expected executable files and recording their SHA-256 checksums in `build-info.txt`.
-- Keeps generated metadata, unpacked files and other Electron Builder output in the corresponding distribution directory.
+- Publishes `win-unpacked` only for **Unpacked** (option 5). For options 1–4, Electron Builder uses that folder temporarily. The bootstrapper removes it from the private stage after validating the executables. Generated metadata and existing output folders are preserved.
+- Keeps npm from changing the console title during builds. A temporary Node.js preload applies the title guard only to npm and npx. The bootstrapper restores the original environment on exit.
 
 ### Download progress
 
