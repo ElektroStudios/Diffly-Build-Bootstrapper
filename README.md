@@ -10,16 +10,6 @@ You can download and run the script on its own: it automatically clones the offi
 
 It complements the official build commands defined in [`package.json`](https://github.com/svenbuild/diffly/blob/main/package.json) and follows the Windows build and packaging configuration used by the upstream [CI](https://github.com/svenbuild/diffly/blob/main/.github/workflows/ci.yml) and [release](https://github.com/svenbuild/diffly/blob/main/.github/workflows/release.yml) workflows.
 
-## Dependency recovery
-
-Public file transfers can switch from `curl.exe` to foreground BITS and then `Invoke-WebRequest` on recoverable network or HTTP errors. Cancellation and failed integrity checks do not authorize installation.
-
-Reuse working Git or cached MinGit first. If the GitHub API is unavailable, read MinGit metadata from Scoop Main and verify the official GitHub archive. If portable acquisition is unavailable, install Git for Windows via WinGet.
-
-The Git fallback applies only when source acquisition needs Git. Node.js selection still follows the upstream workflow and engine constraints.
-
-When a package requires WinGet, the script checks the client, tries to register App Installer, then uses `Microsoft.WinGet.Client` to install or repair WinGet and verifies it again. This may install the NuGet provider and the module from PowerShell Gallery for the current user. `-NoInstall` blocks these changes. Windows policies or missing AppX components can prevent setup.
-
 ## Motivation
 
 I wanted to build Diffly from the latest commits without having to wait for another official release or remember the environment setup and packaging commands every time.
