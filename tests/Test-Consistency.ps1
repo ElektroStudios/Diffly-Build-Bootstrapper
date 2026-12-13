@@ -43,7 +43,7 @@ foreach ($expected in @('1','0')) {
 if ($script:responses.Count) { throw 'Unexpected menu default' }
 Write-Output 'PASS: invariant local output names, collisions and explicit menu choices'
 
-$hostGit = $path -notlike '*avidemux_build_bootstrapper.ps1'
+$hostGit = $path -notlike '*avidemux-build-bootstrapper.ps1'
 $code = $ast.Extent.Text
 if ($code -notmatch "New-StagingPath [^\r\n]+ '\.staging-'" -or $code -match "'(_package_|_build_|\.stage-|\.export-|\.bootstrap\.lock)'") {
     throw 'Unexpected temporary naming convention'
@@ -103,14 +103,15 @@ if ($CompareSiblings) {
         'Stop-MissingAsset','Get-PortableTool','Find-Git','Ensure-Git','Expand-ZipEntries')
     $parent = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
     $reference = @{}
-    foreach ($name in @('Avidemux-Windows','Diffly','Nyrna','OpenHashTab','Picocrypt-NG','SMPlayer')) {
+    foreach ($name in @('Avidemux','Diffly','Nyrna','OpenHashTab','Picocrypt-NG','SMPlayer')) {
         $dir = Join-Path $parent "$name-Build-Bootstrapper/src"
-        $files = @(Get-ChildItem -LiteralPath $dir -Filter '*_build_bootstrapper.ps1' -File)
+        if ($name -eq 'Avidemux') { $dir = Join-Path $dir 'Windows' }
+        $files = @(Get-ChildItem -LiteralPath $dir -Filter $(if ($name -eq 'Avidemux') {'avidemux-build-bootstrapper.ps1'} else {'*_build_bootstrapper.ps1'}) -File)
         if ($files.Count -ne 1) { throw "Expected one bootstrapper in $dir" }
         $tree = [System.Management.Automation.Language.Parser]::ParseFile($files[0].FullName,[ref]$null,[ref]$errors)
         if ($errors.Count) { throw ($errors | Out-String) }
         $required = $shared
-        if ($name -ne 'Avidemux-Windows') { $required = $shared + $windows }
+        if ($name -ne 'Avidemux') { $required = $shared + $windows }
         $definitions = @{}
         foreach ($node in $tree.EndBlock.Statements) {
             if ($node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $required) {
