@@ -45,10 +45,8 @@ try {
 } finally { [IO.File]::Delete($targetPath) }
 $script:trace = ''
 function Install-WinGetClient { throw "Unexpected repair" }
-function Refresh-Path {}
 function Refresh-FallbackPath {}
 function Step {}
-function Write-Stage {}
 function Find-WorkingWinGet {
     if ($script:trace -eq 'R') { return 'registered' }
 }

@@ -8,7 +8,7 @@ try {
     & $git -C $root init -q
     if ($LASTEXITCODE) { throw 'git init failed' }
     Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) '.gitignore') -Destination $root
-    $paths = @('diffly/release/app.exe', 'diffly-toolchain/tools', 'diffly-build/checkout-run/build-info.txt', 'commit.txt', 'release notes.md')
+    $paths = @('diffly/release/app.exe', 'diffly-toolchain/tools', 'diffly-build/2026∕12∕13 00∶09∶07/build-info.txt', 'commit.txt', 'release notes.md')
     $paths += @($paths | Where-Object { $_ -match '/' } | ForEach-Object { 'src/' + $_ })
     foreach ($relative in $paths) {
         $path = Join-Path $root $relative

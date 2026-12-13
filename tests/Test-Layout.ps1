@@ -38,10 +38,10 @@ foreach ($fn in $ast.EndBlock.Statements) {
     }
 }
 $parentPath = [IO.Path]::Combine([IO.Path]::GetTempPath(),'Nueva carpeta')
-$first = New-StagingPath $parentPath '.stage-'
-$second = New-StagingPath $parentPath '.stage-'
+$first = New-StagingPath $parentPath '.staging-'
+$second = New-StagingPath $parentPath '.staging-'
 if ($first -eq $second -or [IO.Path]::GetDirectoryName($first) -ne $parentPath -or
-    [IO.Path]::GetFileName($first) -cnotmatch '^\.stage-[0-9a-f]{12}$') { throw 'Invalid temporary path' }
+    [IO.Path]::GetFileName($first) -cnotmatch '^\.staging-[0-9a-f]{12}$') { throw 'Invalid temporary path' }
 $boundary = 'C:\' + ('a' * 120) + '\' + ('b' * 123)
 Assert-WindowsFilePath ($boundary + '\12345678901')
 foreach ($bad in @(($boundary + '\123456789012'),($boundary + 'c\x'))) {

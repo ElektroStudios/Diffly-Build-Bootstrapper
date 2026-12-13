@@ -51,7 +51,7 @@ try {
         $after = @(& $git.Source -C $checkout status --porcelain --untracked-files=all)
         if ($LASTEXITCODE -or ($before -join "`n") -cne ($after -join "`n")) { throw "Git status changed: $after" }
     }
-    $runs = @(Get-ChildItem -LiteralPath $local.History -Directory -Filter 'checkout-*')
+    $runs = @(Get-ChildItem -LiteralPath $local.History -Directory | Where-Object { $_.Name -match '^\d{4}∕\d{2}∕\d{2} \d{2}∶\d{2}∶\d{2}(?: \(\d+\))?$' })
     if ($runs.Count -ne 1 -or [IO.File]::ReadAllText((Join-Path $runs[0].FullName 'build-info.txt')) -ne 'report') { throw 'Missing external manifest' }
     if (Test-Path -LiteralPath (Join-Path $dest 'build-info.txt')) { throw 'Manifest leaked into source' }
     $prior = @(Get-ChildItem -LiteralPath $runs[0].FullName -Directory -Filter 'previous')

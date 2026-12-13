@@ -69,6 +69,6 @@ try {
     function Invoke-WebRequest { [pscustomobject]@{Content=(('0' * 64) + '  node-v1.2.3-win-x64.zip')} }
     Assert-Rejected { Get-NodeDistribution 'v1.2.3' } 'SHA-256 mismatch'
     if ($script:calls -ne 'C') { throw 'Unexpected Node.js archive request count' }
-    if ([IO.Directory]::GetFiles($dir,'download-*.part').Length) { throw 'Staging file left behind' }
+    if ([IO.Directory]::GetFiles($dir,'.dl-*.part').Length) { throw 'Staging file left behind' }
     Write-Host 'PASS: download selection, failure, cancellation, cleanup and local progress'
 } finally { Remove-Item -LiteralPath $dir -Recurse -Force }
